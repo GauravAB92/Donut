@@ -154,7 +154,11 @@ nvrhi::ShaderHandle ERAAPass::CreateGeometryShader(ShaderFactory& shaderFactory,
 
 nvrhi::ShaderHandle ERAAPass::CreatePixelShader(ShaderFactory& shaderFactory, const CreateParameters& params, bool transmissiveMaterial)
 {
-    return shaderFactory.CreateAutoShader("donut/passes/eraa_pass_ps.hlsl", "main_ps", DONUT_MAKE_PLATFORM_SHADER(g_forward_ps), nullptr, nvrhi::ShaderType::Pixel);
+    // ERAA_SHOW_DETECTED_EDGES=1 makes the PS write per-edge-type debug colors (silhouette white, discontinuity yellow)
+    std::vector<ShaderMacro> Macros;
+    Macros.push_back(ShaderMacro("ERAA_SHOW_DETECTED_EDGES", params.showEdgeData ? "1" : "0"));
+
+    return shaderFactory.CreateAutoShader("donut/passes/eraa_pass_ps.hlsl", "main_ps", DONUT_MAKE_PLATFORM_SHADER(g_forward_ps), &Macros, nvrhi::ShaderType::Pixel);
 }
 
 nvrhi::InputLayoutHandle ERAAPass::CreateInputLayout(nvrhi::IShader* vertexShader, const CreateParameters& params)
@@ -205,12 +209,14 @@ nvrhi::BindingLayoutHandle ERAAPass::CreateShadingBindingLayout()
         .addItem(nvrhi::BindingLayoutItem::Texture_UAV(3))
         .addItem(nvrhi::BindingLayoutItem::Texture_UAV(4))
         .addItem(nvrhi::BindingLayoutItem::Texture_UAV(5))
-        .addItem(nvrhi::BindingLayoutItem::Texture_UAV(6));
+        .addItem(nvrhi::BindingLayoutItem::Texture_UAV(6))
+        .addItem(nvrhi::BindingLayoutItem::Texture_UAV(7))   // range read
+        .addItem(nvrhi::BindingLayoutItem::Texture_UAV(8));  // range write
 
     return m_Device->createBindingLayout(bindingLayoutDesc);
 }
 
-void ERAAPass::CreateShadingBindingSet(nvrhi::ITexture* eraaReadOffsets, nvrhi::ITexture* eraaWriteOffsets, nvrhi::ITexture* depthReadTexture, nvrhi::ITexture* depthWriteTexture, nvrhi::ITexture* eraaReadTexture, nvrhi::ITexture* eraaWriteTexture)
+void ERAAPass::CreateShadingBindingSet(nvrhi::ITexture* eraaReadOffsets, nvrhi::ITexture* eraaWriteOffsets, nvrhi::ITexture* depthReadTexture, nvrhi::ITexture* depthWriteTexture, nvrhi::ITexture* eraaReadTexture, nvrhi::ITexture* eraaWriteTexture, nvrhi::ITexture* rangeReadTexture, nvrhi::ITexture* rangeWriteTexture)
 {
     auto bindingSetDesc = nvrhi::BindingSetDesc()
         .setTrackLiveness(m_TrackLiveness)
@@ -219,7 +225,9 @@ void ERAAPass::CreateShadingBindingSet(nvrhi::ITexture* eraaReadOffsets, nvrhi::
         .addItem(nvrhi::BindingSetItem::Texture_UAV(3, depthWriteTexture))
         .addItem(nvrhi::BindingSetItem::Texture_UAV(4, eraaReadTexture))
         .addItem(nvrhi::BindingSetItem::Texture_UAV(5, eraaWriteTexture))
-        .addItem(nvrhi::BindingSetItem::Texture_UAV(6, eraaWriteOffsets));
+        .addItem(nvrhi::BindingSetItem::Texture_UAV(6, eraaWriteOffsets))
+        .addItem(nvrhi::BindingSetItem::Texture_UAV(7, rangeReadTexture))
+        .addItem(nvrhi::BindingSetItem::Texture_UAV(8, rangeWriteTexture));
 
     m_ShaderBindingSet =  m_Device->createBindingSet(bindingSetDesc, m_ShadingBindingLayout);
 }

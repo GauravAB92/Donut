@@ -20,9 +20,21 @@
 * DEALINGS IN THE SOFTWARE.
 */
 
+#ifndef USE_GS_ADJACENCY_DATA
 #define USE_GS_ADJACENCY_DATA 1
+#endif
 #define DEBUG_OFFSETS 0
 #define DETECT_IMPLICIT_EDGES 0
+
+// Debug view ("Show AA Edges" in the UI). Set from C++ (ERAAPass::CreatePixelShader).
+// When 1, the offsets texture stores a debug color instead of LRUD offsets:
+// silhouette edges = white, discontinuity edges = yellow.
+#ifndef ERAA_SHOW_DETECTED_EDGES
+#define ERAA_SHOW_DETECTED_EDGES 0
+#endif
+
+#define ERAA_EDGE_BIT_SILHOUETTE     1u
+#define ERAA_EDGE_BIT_DISCONTINUITY  2u
 
 #pragma pack_matrix(row_major)
 
@@ -30,6 +42,7 @@
 #include <donut/shaders/forward_vertex.hlsli>
 #include <donut/shaders/binding_helpers.hlsli>
 #include <donut/shaders/eraa_shared_data.hlsli>
+#include <donut/shaders/eraa_range_routines.hlsli>
 #include <donut/shaders/eraa_core_routines.hlsli>
 #include <donut/shaders/eraa_silhouette_edge_routines.hlsli>
 #include <donut/shaders/eraa_extent_data_routines.hlsli>
@@ -39,58 +52,105 @@ DECLARE_CBUFFER(ForwardShadingViewConstants, g_ForwardView, FORWARD_BINDING_VIEW
 
 
 void detectExplicitEdges(
-in float4 posScreen,
-in GSOutputERAA input,
-in bool isConservativelyGenerated,
-in float3 barycentricCoords,
-out EdgeType edgeType,
-out float4 outputColor
-)
-{ 
-    edgeType = EdgeType::Edge_None;
-    outputColor = float4(0.0, 0.0, 0.0, 0.0);
-    float4 edgeCoords[3] = {float4(0,0,0,0), float4(0,0,0,0), float4(0,0,0,0)};
-    float3 xiyiA = float3(0,0,0);
-    float3 viewVector =  -normalize(input.posVS.xyz);  
-    bool backFace;
+in GSOutputERAA Input,
+float4 posScreen,
+bool isConservativelyGenerated,
+float3 barycentricCoords,
+out float4 outputColor,
+out bool backFace,
+out EdgeType edgeType, 
+out float4 edgeCoords[3], 
+out float3 xiyiA,
+out float  o_confidence,
+out uint   o_aaEdgeMask,        // bit i set -> edge i (vertex i -> i+1) is an AA edge crossing this pixel
+out uint   o_edgeTypeMask)      // ERAA_EDGE_BIT_* of every AA edge type crossing this pixel
+{
+    outputColor         = float4(0.0, 0.0, 0.0, 0.0);
+    edgeType            = EdgeType::Edge_None;
+    float3 localxiyiA   = float3(0.0f, 0.0f, 0.0f);
+    o_confidence        = 1.0f;
 
+    backFace                = false;
+    float3 computedNormal   = float3(0.0, 0.0, 0.0);
+	float3 viewVector       =  -normalize(Input.posVS.xyz);  
+
+    o_aaEdgeMask            = 0u;
+    o_edgeTypeMask          = 0u;
+              
 	for(int edgeIdx = 0; edgeIdx < 3; ++edgeIdx)
 	{
         float4 LRUDOffsets      = float4(0.0, 0.0, 0.0, 0.0);
-		float2 edgeVertices[2]  = {input.posScreenSpace[edgeIdx], input.posScreenSpace[(edgeIdx + 1) % 3]};
+		float2 edgeVertices[2]  = {Input.posScreenSpace[edgeIdx], Input.posScreenSpace[(edgeIdx + 1) % 3]};
         float  confidence       = 1.0f;
-        float3 localxiyiA        = float3(0.0, 0.0, 0.0);
-        float3 computedNormal     = float3(0.0, 0.0, 0.0);
-    
-    	if(intersectEdgeWithPixel(posScreen, input.posScreenSpace, edgeVertices, barycentricCoords,
-         isConservativelyGenerated, true, LRUDOffsets, localxiyiA))
+        bool   aaEdge           = false;
+
+        viewVector = -Input.posViewSpace[edgeIdx];
+
+    	if(intersectEdgeWithPixel(posScreen, Input.posScreenSpace, edgeVertices, barycentricCoords, isConservativelyGenerated, true, LRUDOffsets, localxiyiA))
         { 
-             #if USE_GS_ADJACENCY_DATA
-                if(input.isDiscontinuityEdge[edgeIdx] == 1.0f)
-                {  
-                    outputColor     = max(outputColor,  LRUDOffsets);
-                    edgeType        = EdgeType::Edge_Discontinuity;
-                }
-                else if(detectSilhouetteEdgeVS_GSADJ(normalize(input.surfaceNormalVS), normalize(input.adjSurfaceNormalsVS[edgeIdx]), viewVector))
-                {  
-                    outputColor     = max(outputColor, LRUDOffsets);
-                    edgeType        = EdgeType::Edge_Silhouette;
-                }
-             #else
-                if(input.isDiscontinuityEdge[edgeIdx])
+            #if USE_GS_ADJACENCY_DATA
+              /*  if(Input.isDiscontinuityEdge[edgeIdx])
                 {
                     outputColor     = max(outputColor,  LRUDOffsets);
                     edgeType        = EdgeType::Edge_Discontinuity;
+                    aaEdge          = true;
+                    o_edgeTypeMask |= ERAA_EDGE_BIT_DISCONTINUITY;
                 }
-                else if(detectSilhouetteEdgeVSConfidenceTest(edgeIdx, input.normalVS, input.posViewSpace, input.surfaceNormalVS, viewVector, computedNormal, backFace, confidence))
+                else*/ 
+                if(detectSilhouetteEdgeVS_GSADJ(normalize(Input.surfaceNormalVS), normalize(Input.adjSurfaceNormalsVS[edgeIdx]),viewVector))
                 {
-                    outputColor     = max(outputColor,  LRUDOffsets * confidence);
+                    outputColor     = max(outputColor,  LRUDOffsets);
                     edgeType        = EdgeType::Edge_Silhouette;
+                    o_edgeTypeMask |= ERAA_EDGE_BIT_SILHOUETTE;
+                    aaEdge          = true;
                 }
-             #endif
+            #else 
+                
+                #if 1
+                    if(detectSilhouetteEdgeVS(edgeIdx, Input.normalVS,Input.posViewSpace, Input.surfaceNormalVS, viewVector))
+                    {
+                        outputColor     = max(outputColor,  LRUDOffsets);
+                        edgeType        = EdgeType::Edge_Silhouette;
+                        o_edgeTypeMask |= ERAA_EDGE_BIT_SILHOUETTE;
+                        aaEdge          = true;
+                    }
+                #elif 0
+                    if(detectSilhouetteEdgeVS2(edgeIdx, Input.normalVS, Input.posViewSpace,  Input.surfaceNormalVS, viewVector))
+                    {
+                        outputColor     = max(outputColor,  LRUDOffsets);
+                        edgeType        = EdgeType::Edge_Silhouette;
+                    o_edgeTypeMask |= ERAA_EDGE_BIT_SILHOUETTE;
+                        aaEdge          = true;
+                    }
+                #elif 0
+                    if(detectSilhouetteEdgeVS3(edgeIdx, Input.normalVS, Input.posViewSpace, Input.surfaceNormalVS, viewVector))
+                    {
+                        outputColor     = max(outputColor,  LRUDOffsets * confidence);
+                        edgeType        = EdgeType::Edge_Silhouette;
+                    o_edgeTypeMask |= ERAA_EDGE_BIT_SILHOUETTE;
+                        aaEdge          = true;
+                        o_confidence    = confidence;
+                    }
+                #elif 0
+                    if(detectSilhouetteEdgeVSConfidenceTest(edgeIdx, Input.normalVS, Input.posViewSpace, Input.surfaceNormalVS, viewVector, confidence))
+                    {
+                        outputColor     = max(outputColor,  LRUDOffsets * confidence);
+                        edgeType        = EdgeType::Edge_Silhouette;
+                    o_edgeTypeMask |= ERAA_EDGE_BIT_SILHOUETTE;
+                        aaEdge          = true;
+                        o_confidence    = confidence;
+                    }
+                #endif
+
+            #endif
 
             edgeCoords[edgeIdx] = float4(edgeVertices[0].xy, edgeVertices[1].xy);
             xiyiA = localxiyiA;
+
+            if (aaEdge)
+            {
+                o_aaEdgeMask |= (1u << edgeIdx);
+            }
 		}
 	}
 }
@@ -138,16 +198,6 @@ void main_ps(
 )
 {
 
-    bool   isConservativelyGenerated    = (barycentrics.x < 0.0 || barycentrics.y < 0.0 || barycentrics.z < 0.0);
-    bool   depthTestPassed              = true;
-    int2   pixelCoord                   = int2(posScreen.xy);
-    float  depthCurr                    = posScreen.z;
-    float  extentCurr                   = 0.0f;
-    float  extentMax                    = posScreen.z;
-
-    float4 LRUDOffsetsFB                = u_eraaReadOffsets[pixelCoord];
-    float  depthPrev                    = u_eraaDepthRead[pixelCoord]   * 0.95f;
-    float  extentPrev                   = u_eraaExtentRead[pixelCoord]  * 1.1f;
 
     float currDepths        [9]         = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0, 0.0, 0.0, 0.0 };
     float prevDepths        [9]         = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0, 0.0, 0.0, 0.0 };
@@ -156,35 +206,143 @@ void main_ps(
     float extentFramebuffer [9]         = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0, 0.0, 0.0, 0.0 };
     bool  pixelInTriangle   [9]         = { false, false, false, false, false, false, false, false , false };
 
-    EdgeType edgeType = EdgeType::Edge_None;
-    float4 outputColor = float4(0, 0, 0, 0);
+    // Reverse Z: extentNear = nearest (largest) NDC depth of the AA edges in this pixel.
+    // ERAA_FAR_Z (0) = "no edge", matches the extent texture clear value.
+    float extentNear                  = ERAA_FAR_Z;
+    float kEps                        = 1e-9f;
 
-    evaluateExtentedDepth(depthCurr, extentCurr, extentMax);
-   // extentCurr = intersectFitSphere2(Input.posVS, Input.posViewSpace, Input.normalVS, g_ForwardView.view.matViewToClipNoOffset);
-    //extentCurr = depthCurr;
-    buildDepthDeltas(posScreen.xyz, extentCurr, currDepths, prevDepths, depthDiffs, currExtents, extentFramebuffer);
-    detectExplicitEdges(posScreen, Input, isConservativelyGenerated, barycentrics, edgeType, outputColor);
-    inclusionTest(Input.posScreenSpace, posScreen.xy, pixelInTriangle);
- 
-#if DETECT_IMPLICIT_EDGES
-    float4 outputImplicit = float4(0.0, 0.0, 0.0, 0.0);
-    if(detectImplicitEdges(posScreen.xy,currDepths, prevDepths, depthDiffs, extentFramebuffer, pixelInTriangle, extentCurr, extentPrev, outputImplicit))
-    {
-        edgeType    = EdgeType::Edge_Intersection;
-        outputColor = outputImplicit;
-    }
-#endif
+    
+    bool   isConservativelyGenerated    = (barycentrics.x < 0.0 || barycentrics.y < 0.0 || barycentrics.z < 0.0);
+    bool   onEdge                       = (abs(barycentrics.x) == 0.0 || abs(barycentrics.y) == 0.0 || abs(barycentrics.z) == 0.0);
 
-    if((depthCurr < depthPrev))
+    pixelInTriangle[4] =  !isConservativelyGenerated; //fill in center pixel
+
+    bool   depthTestPassed              = true;
+    int2   pixelCoord                   = int2(posScreen.xy);
+    float  depthCurr                    = posScreen.z;
+    float  extentCurr                   = 0.0f;
+
+    float4 LRUDOffsetsFB                = u_eraaReadOffsets[pixelCoord];
+    float  depthPrev                    = u_eraaDepthRead[pixelCoord];
+    float  extentPrev                   = u_eraaExtentRead[pixelCoord];
+    float  rangeDepth_prev              = u_eraaRangeRead[pixelCoord];
+    float  rangeDepth_curr              = ERAA_FAR_Z;
+    float4 outputColor                  = float4(0.0f, 0.0f, 0.0f, 0.0f); 
+    float4 outputColorAdj[4]            = {float4(0.0f,0.0f,0.0f,0.0f), float4(0.0f,0.0f,0.0f,0.0f), float4(0.0f,0.0f,0.0f,0.0f), float4(0.0f,0.0f,0.0f,0.0f)};
+    float4 LRDUOffsets                  = outputColor;
+
+    bool   hasEdgeOffsetsFB             = false;
+
+    //Initialize Edge Type
+    EdgeType edgeType                   = EdgeType::Edge_None;
+    EdgeType prevEdgeType               = EdgeType::Edge_None;
+  
+
+    if(depthCurr < depthPrev)
     {
         depthTestPassed = false;
-        if(edgeType != EdgeType::Edge_Intersection)
-        {
-            discard;
-        }
     }
 
-   pixelInTriangle[4] =  !isConservativelyGenerated; //fill in center pixel
+
+    
+// =============================================================================================Calculate Current RANGE===========================================================================================
+  {
+        Range range;
+        float3 Nv   = Input.normalView.xyz;                                                         // normalize not needed
+        float  d    = -dot(Nv, Input.posVS.xyz);                                                    // plane offset
+        // Planes transform by P^-1 as a column vector. Donut is row-vector (mul(v, M)), so this is
+        // mul(matClipToView, plane), not mul(transpose(matClipToView), plane).
+        float4 Lc   = mul(g_ForwardView.view.matClipToView, float4(Nv, d));                         // plane in clip space
+        float3 Nndc = Lc.xyz;                                                                       // (Nx/P00, Ny/P11, d/zNear) = NDC normal
+
+        range = computeRangeNDC(Nndc, g_ForwardView.view.viewportSize);
+
+        if(range.silhouette)
+        {
+            rangeDepth_curr = ERAA_FAR_Z;                                                           // infinite range: farthest possible
+        }
+        else
+        {   
+            
+            float planar        = 0.5f * (abs(ddx_fine(depthCurr)) + abs(ddy_fine(depthCurr)));
+            // Reverse Z: the farthest point of the surface in the pixel is the most NEGATIVE NDC offset (dMin)
+            float rangeValue    = max(-range.dMin, planar);                                                     // Range (Larry): NDC distance toward far
+            rangeDepth_curr     = saturate(depthCurr - kRangeScale * rangeValue - kRangeBias);             // depth + Range toward far (reverse Z)
+        }
+    }
+//=======================================================================================================================================================================================================
+
+
+// ===============================================================================================Clear previous offsets if current surface is occluder===========================================================
+
+    // Current triangle must cover the pixel: center inside
+    bool coversPixel = !isConservativelyGenerated;  
+
+    // Previous edge's nearest point is behind current surface's farthest point -> fully hidden
+    if (coversPixel && depthTestPassed && isFarther(extentPrev, rangeDepth_curr) ) 
+    {
+        LRUDOffsetsFB    = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        hasEdgeOffsetsFB = false;
+        extentPrev       = ERAA_FAR_Z;
+    }
+        
+//===============================================================================================================================================================================================================
+
+
+
+//================================================================================================Explicit Edge Detection Routines==============================================================================================================================
+   
+    // Detect explicit (silhouette/discontinuity) edges; aaEdgeMask marks which triangle edges are AA edges
+    uint   aaEdgeMask   = 0u;
+    bool   backFace     = false;
+    float4 edgeCoords[3] = { float4(0.0f,0.0f,0.0f,0.0f), float4(0.0f,0.0f,0.0f,0.0f), float4(0.0f,0.0f,0.0f,0.0f) };
+    float3 xiyiA        = float3(0.0f, 0.0f, 0.0f);
+    float  confidence   = 1.0f;
+    uint   edgeTypeMask = 0u;
+    detectExplicitEdges(Input, posScreen, isConservativelyGenerated, barycentrics.xyz, LRDUOffsets, backFace, edgeType, edgeCoords, xiyiA, confidence, aaEdgeMask, edgeTypeMask);
+
+//==================================================================================Calculate Current Extent =============================================================================================================
+    // Edge extent: nearest NDC depth over all AA edges inside this pixel (reverse Z: nearest = max)
+    {
+        float vertexNdcZ[3];
+        [unroll] for (int v = 0; v < 3; ++v)
+        {
+            float4 c      = mul(float4(Input.posViewSpace[v], 1.0f), g_ForwardView.view.matViewToClip);
+            vertexNdcZ[v] = c.z / c.w;
+        }
+
+        [unroll] for (int e = 0; e < 3; ++e)
+        {
+            if ((aaEdgeMask & (1u << e)) == 0u) continue;
+
+            int   e1 = (e + 1) % 3;
+            float eMin, eMax;
+            if (evaluateEdgeExtent(posScreen.xy,
+                                   Input.posScreenSpace[e], Input.posScreenSpace[e1],
+                                   vertexNdcZ[e], vertexNdcZ[e1], eMin, eMax))
+            {
+                extentNear = nearestZ(extentNear, eMax);
+            }
+        }
+    }
+    extentCurr = extentNear;
+  
+
+//===============================================================================================================================================================================================================
+
+
+    inclusionTest(Input.posScreenSpace, posScreen.xy, pixelInTriangle);
+    buildDepthDeltas(posScreen.xyz, extentCurr, currDepths, prevDepths, depthDiffs, currExtents, extentFramebuffer);
+ 
+// #if DETECT_IMPLICIT_EDGES
+//     float4 outputImplicit = float4(0.0, 0.0, 0.0, 0.0);
+//     if(detectImplicitEdges(posScreen.xy,currDepths, prevDepths, depthDiffs, extentFramebuffer, pixelInTriangle, extentCurr, extentPrev, outputImplicit))
+//     {
+//         edgeType    = EdgeType::Edge_Intersection;
+//         outputColor = outputImplicit;
+//     }
+// #endif
+
 
 #if DEBUG_OFFSETS
     if(edgeType == EdgeType::Edge_Silhouette)
@@ -193,114 +351,60 @@ void main_ps(
     }
     else if(edgeType == EdgeType::Edge_Discontinuity)
     {
-        outputColor = float4(1.0, 1.0, 0.0, 1.0);
+        outputColor = float4(1.0, 1.0, 1.0, 1.0);
     }
     else if(edgeType == EdgeType::Edge_Intersection)
     {             
-        outputColor = float4(0.0, 1.0, 0.0, 1.0);
+        outputColor = float4(1.0, 1.0, 1.0, 1.0);
     }
 #endif
 
-        //If edge is not intersection edge and depth test failed then discard pixel to avoid writing incorrect depth and extent values to framebuffer
-        float4 prevOffsets               = LRUDOffsetsFB;
-        bool   occluding                 = ( (extentCurr)  > extentPrev);  
-        
-        if(occluding && edgeType != EdgeType::Edge_None)
-        {
-            if(currExtents[3] > extentFramebuffer[3] ) //checking occlusion for left offset
-            {
-                if( (currExtents[1] > extentFramebuffer[1]) && (currExtents[7] > extentFramebuffer[7])   ) 
-                {
-                    prevOffsets.r = 0.0f;                                                                               // remove left offset if occluded by current pixel
-                    // int2 neighborPixelCoord                         = pixelCoord + pixelIdOffsets[3];                   //left neighbor
-                    // float4 neighbourhoodOffsets                     = u_eraaReadOffsets[neighborPixelCoord];
-                    // neighbourhoodOffsets.g                          = 0.0f;                                             // remove right offset from left neighbor
-                    // //u_eraaWriteOffsets[neighborPixelCoord]          = neighbourhoodOffsets;
-                }                
-            }
 
-            if(currExtents[5] > extentFramebuffer[5] ) //checking occlusion for right offset
-            {
-                if( (currExtents[1] > extentFramebuffer[1]) && (currExtents[7] > extentFramebuffer[7])  ) 
-                {
-                    prevOffsets.g = 0.0f; // remove left offset if occluded by current pixel
-                    //remove left neighbor's right offset as well
-                    // int2 neighborPixelCoord                         = pixelCoord + pixelIdOffsets[5]; //right neighbor
-                    // float4 neighbourhoodOffsets                     = u_eraaReadOffsets[neighborPixelCoord];
-                    // neighbourhoodOffsets.r                          = 0.0f; // remove left offset from right neighbor
-                    // //u_eraaWriteOffsets[neighborPixelCoord]          = neighbourhoodOffsets;
-                }                
-            }
+// ===============================================================================================Save Offsets Depth and Extent===================================================================================
 
-            if(currExtents[1] > extentFramebuffer[1] ) //checking occlusion for up offset
-            {
-                if( (currExtents[3] > extentFramebuffer[3]) && (currExtents[5] > extentFramebuffer[5])  ) //checking occlusion for left offset
-                {
-                    prevOffsets.b = 0.0f; // remove up offset if occluded by current pixel
-                    //remove up neighbor's down offset as well
-                    // int2 neighborPixelCoord                         = pixelCoord + pixelIdOffsets[1]; //up neighbor
-                    // float4 neighbourhoodOffsets                     = u_eraaReadOffsets[neighborPixelCoord];
-                    // neighbourhoodOffsets.a                          = 0.0f; // remove down offset from up neighbor
-                    // //u_eraaWriteOffsets[neighborPixelCoord]          = neighbourhoodOffsets;
-                }                
-            }
+    //Old surface hides the new edge (Occluded) ?
 
-            if(currExtents[7] > extentFramebuffer[7] ) //checking occlusion for down offset
-            {
-                if( (currExtents[3] > extentFramebuffer[3]) && (currExtents[5] > extentFramebuffer[5])  ) 
-                {
-                    prevOffsets.a = 0.0f; // remove down offset if occluded by current pixel
-                    //remove down neighbor's up offset as well
-                    // int2 neighborPixelCoord                         = pixelCoord + pixelIdOffsets[7]; //down neighbor
-                    // float4 neighbourhoodOffsets                     = u_eraaReadOffsets[neighborPixelCoord];
-                    // neighbourhoodOffsets.b                          = 0.0f; // remove up offset from down neighbor
-                    // //u_eraaWriteOffsets[neighborPixelCoord]          = neighbourhoodOffsets;
-                }                
-            }
-        }
-        else if(occluding)
-        {
-            prevOffsets = float4(0.0f, 0.0f, 0.0f, 0.0f); // remove all offsets if occluded by current pixel and no edge detected to avoid writing incorrect offsets to framebuffer
-        }
+    bool unoccluded = true;
 
-    // Set depth and extent outputs
-    // If intersection edge found then don't update depth and extent
-    if(depthTestPassed && (!isConservativelyGenerated))
+    if(isFarther(extentNear, rangeDepth_prev))
     {
-        u_eraaDepthWrite[pixelCoord]                     =  depthCurr;
-        u_eraaExtentWrite[pixelCoord]                    =  extentCurr;
+        unoccluded = false;
+        LRDUOffsets = float4(0.0f,0.0f,0.0f,0.0f);
     }
-    // else if(depthTestPassed && occluding)
-    // {
-    //     if(outputColor.r > 0.0f)
-    //     {
-    //         //add extent to left neighbor
-    //         int2 neighborPixelCoord                        = pixelCoord + pixelIdOffsets[3]; //left
-    //         u_eraaExtentWrite[neighborPixelCoord]          =  extentCurr;
-    //     }
 
-    //     if(outputColor.g > 0.0f)
-    //     {
-    //         //add extent to right neighbor
-    //         int2 neighborPixelCoord                        = pixelCoord + pixelIdOffsets[5]; //right
-    //         u_eraaExtentWrite[neighborPixelCoord]          =  extentCurr;
-    //     }
+#if ERAA_SHOW_DETECTED_EDGES
+    // Debug view: replace the offsets of this fragment's edges with a flat color per edge type.
+    // The resolve pass shows the offsets texture as-is when ERAA_SHOW_DETECTED_EDGES=1.
+    // max() with what is already stored keeps white (silhouette) over yellow (discontinuity)
+    // when both types land in the same pixel, and the occluder clear above still erases hidden edges.
+    {
+        float4 debugColor = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (unoccluded)
+        {
+            if (edgeTypeMask & ERAA_EDGE_BIT_SILHOUETTE)
+                debugColor = float4(1.0f, 1.0f, 1.0f, 1.0f);    // silhouette  -> white
+            else if (edgeTypeMask & ERAA_EDGE_BIT_DISCONTINUITY)
+                debugColor = float4(1.0f, 1.0f, 0.0f, 1.0f);    // discontinuity -> yellow
+        }
+        LRDUOffsets = debugColor;
+    }
+#endif
 
-    //     if(outputColor.b > 0.0f)
-    //     {
-    //         //add extent to up neighbor
-    //         int2 neighborPixelCoord                        = pixelCoord + pixelIdOffsets[1]; //up
-    //         u_eraaExtentWrite[neighborPixelCoord]          =  extentCurr;
-    //     }
+    outputColor                                 = max(LRDUOffsets, LRUDOffsetsFB);
+  
+    // Set depth and extent outputs 
+    // If intersection edge found then don't update depth and extent
+    if(coversPixel && depthTestPassed)
+    {
+        u_eraaDepthWrite[pixelCoord]              =  depthCurr;
+        u_eraaRangeWrite[pixelCoord]              =  rangeDepth_curr;
+    }
 
-    //     if(outputColor.a > 0.0f)
-    //     {
-    //         //add extent to down neighbor
-    //         int2 neighborPixelCoord                        = pixelCoord + pixelIdOffsets[7]; //down
-    //         u_eraaExtentWrite[neighborPixelCoord]          =  extentCurr;
-    //     }
-    // }
+    if(unoccluded && (aaEdgeMask != 0u))
+    {
+        u_eraaExtentWrite[pixelCoord]             =  extentNear;
+    }
 
-    u_eraaWriteOffsets[pixelCoord]                      =  max(prevOffsets, outputColor);
+    u_eraaWriteOffsets[pixelCoord]              =  outputColor;
    // o_color = outputColor;
 }

@@ -5,6 +5,10 @@
 DECLARE_CBUFFER(ForwardShadingViewConstants, g_ForwardView, FORWARD_BINDING_VIEW_CONSTANTS, FORWARD_SPACE_VIEW);
 
 
+
+// Rasterizer subpixel precision (D3D12 minimum: 8 fractional bits).
+static const float kSubpixelScale = 256.0;
+
 struct VSOutput
 {
     float4 posClip : SV_Position;
@@ -26,6 +30,10 @@ float3 getScreenSpacePos(float4 posClip, float2 viewportSize)
     screenPos.y = 1.0 - screenPos.y; // flip y
     screenPos.x = screenPos.x * viewportSize.x;
     screenPos.y = screenPos.y * viewportSize.y;
+    
+    // Snap x/y to the rasterizer's fixed-point grid so ERAA's edges match the rasterized edges.
+    screenPos.xy = round(screenPos.xy * kSubpixelScale) / kSubpixelScale;
+
     return screenPos;
 }
 

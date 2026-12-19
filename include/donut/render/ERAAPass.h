@@ -198,7 +198,9 @@ namespace donut::render
             nvrhi::ITexture* depthReadTexture,
             nvrhi::ITexture* depthWriteTexture,
             nvrhi::ITexture* eraaReadTexture,
-            nvrhi::ITexture* eraaWriteTexture);
+            nvrhi::ITexture* eraaWriteTexture,
+            nvrhi::ITexture* rangeReadTexture,
+            nvrhi::ITexture* rangeWriteTexture);
 
 		void Resolve(nvrhi::ICommandList* commandList, const ResolveParams& params);
 

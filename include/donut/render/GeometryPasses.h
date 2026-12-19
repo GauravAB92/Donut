@@ -104,6 +104,8 @@ namespace donut::render
         nvrhi::ITexture* extentWrite,
         nvrhi::ITexture* offsetsRead,
         nvrhi::ITexture* offsetsWrite,
+        nvrhi::ITexture* rangeRead,
+        nvrhi::ITexture* rangeWrite,
         bool useGSAdjacency
         );
 }

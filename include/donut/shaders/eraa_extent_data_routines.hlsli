@@ -1,218 +1,78 @@
-#ifndef ERAA_EXTENT_DATA_ROUTINES_HLSLI
-#define ERAA_EXTENT_DATA_ROUTINES_HLSLI
 
-#include <donut/shaders/eraa_shared_routines.hlsli>
+//=============================================================================================
+// Extent from AA edge
+//=============================================================================================
+// 1 : extent = min NDC depth of the AA (silhouette/discontinuity) edge portion inside the pixel
+// 0 : old definition (min of the triangle depth plane at the 4 pixel corners)
+#ifndef EXTENT_FROM_AA_EDGE
+#define EXTENT_FROM_AA_EDGE 1
+#endif
 
+// For pixels with no AA edge (only used when EXTENT_FROM_AA_EDGE == 1):
+// 1 : fall back to the old corner-plane extent
+// 0 : write "no extent" (1.0f = far, same as the texture clear value)
+#ifndef EXTENT_FALLBACK_TO_PLANE
+#define EXTENT_FALLBACK_TO_PLANE 1
+#endif
 
-// Computes the depth of a point on a plane defined by a point and a normal vector.
-// Returns ndc z[0,1]
-bool PlaneLinearDepthAtPixel(float3 origin, float3 direction, float3 planePoint, float3 planeNormal, float4x4 projectionMatrix, out float z)
+// Liang-Barsky: clip segment p0->p1 (t in [0,1]) against axis-aligned box. Returns the parametric
+// interval [t0, t1] of the segment inside the box.
+bool clipSegmentToBox(float2 p0, float2 p1, float2 bmin, float2 bmax, out float t0, out float t1)
 {
-    const float kEps = 1e-6f;
-    z = 1.0f;
-    float ln = dot(planeNormal, planeNormal);
-   
-    if (ln < kEps) return false;
+    t0 = 0.0f;
+    t1 = 1.0f;
+    float2 d = p1 - p0;
 
-    float3 n = planeNormal * rsqrt(ln); //normalize
-    
-    float denom = dot(n,direction);
-    if(abs(denom) < kEps) return false;
+    float p[4] = { -d.x,  d.x, -d.y,  d.y };
+    float q[4] = { p0.x - bmin.x, bmax.x - p0.x, p0.y - bmin.y, bmax.y - p0.y };
 
-    float t = dot(n, (planePoint - origin)) / denom;
+    [unroll]
+    for (int i = 0; i < 4; ++i)
+    {
+        if (abs(p[i]) < 1e-12f)
+        {
+            if (q[i] < 0.0f) return false;     // parallel and outside
+        }
+        else
+        {
+            float r = q[i] / p[i];
+            if (p[i] < 0.0f) t0 = max(t0, r);
+            else             t1 = min(t1, r);
+        }
+    }
+    return t0 <= t1;
+}
 
-    if( t <= 0.0f) return false;
+// Min/max NDC depth of the screen-space edge P1->P2 clipped to the pixel square around pixelCenter.
+// z1/z2 are the NDC depths at P1/P2. NDC depth is affine in screen space along a projected edge,
+// so linear interpolation in screen-space t is exact (no perspective correction needed).
+// No derivatives used -> safe to call from non-uniform control flow (inside the edge loop).
+bool evaluateEdgeExtent(float2 pixelCenter, float2 P1, float2 P2, float z1, float z2,
+                        out float edgeZMin, out float edgeZMax)
+{
+    edgeZMin = 1.0f;
+    edgeZMax = 1.0f;
 
-    float3 pos = origin + t * direction;
-    z = pos.z; // linear space
+    float t0, t1;
+    if (!clipSegmentToBox(P1, P2, pixelCenter - 0.5f, pixelCenter + 0.5f, t0, t1))
+        {
+            float2 d = P2 - P1;
+            float  t = saturate(dot(pixelCenter - P1, d) / max(dot(d, d), 1e-12f));
+            edgeZMin = edgeZMax = lerp(z1, z2, t);
+            return true;
+        }
+
+    float za = lerp(z1, z2, t0);
+    float zb = lerp(z1, z2, t1);
+    edgeZMin = min(za, zb);
+    edgeZMax = max(za, zb);
     return true;
 }
 
-float PlaneNDCDepthAtPixel(float3 origin, float3 direction, float3 planePoint, float3 planeNormal, float4x4 projectionMatrix)
-{   
-    float z = 1.0f; //default value of far plane
-
-    const float kEps = 1e-8f;
-
-    float ln = dot(planeNormal, planeNormal);
-    if (ln < kEps) return z;
-
-    float3 n = normalize(planeNormal); //normalize
-    float denom = dot(n,direction);
-    if(abs(denom) < kEps) return z;
-
-    float t = dot(n, (planePoint - origin)) * (1.0f / denom);
-
-    if( t <= 0.0f) return z;
-
-    float3 pos = origin + t * direction;
-    float4 clip = mul(projectionMatrix, float4(pos,1.0));
-
-    if(clip.w <= 0.0f) return z; // point behind or on the eye
-
-    float ndcZ = clip.z / clip.w;
-    return saturate(ndcZ);
-}
-
-float PlaneNdcZ(float3 originVS,
-                float3 dirVS,          // need not be unit
-                float3 planePointVS,
-                float3 planeNormalVS,  // need not be unit
-                float4x4 proj)
+// NDC depth -> view-space z. For a standard perspective projection view z depends only on NDC z,
+// so x/y can be anything (0 here).
+float ndcToViewZ(float ndcZ, float4x4 inverseProjMatrix)
 {
-    const float NaN     = asfloat(0x7FC00000);
-    const float kLenEps = 1e-20f;   // reject degenerate vectors
-    const float kAngEps = 1e-7f;    // near-parallel threshold
-    const float kWEps   = 1e-12f;   // clip.w guard
-    const float kHitEps = 1e-6f;    // allow tiny negative t to snap to 0
-
-    float n2 = dot(planeNormalVS, planeNormalVS);
-    float d2 = dot(dirVS, dirVS);
-    if (n2 <= kLenEps || d2 <= kLenEps) return NaN;
-
-    float3 n = planeNormalVS * rsqrt(n2);   // normalize in float
-    float3 d = dirVS         * rsqrt(d2);
-
-    float denom = dot(n, d);
-    if (abs(denom) <= kAngEps) return NaN;  // ray ~ parallel to plane
-
-    // t = (dot(n, P0) - dot(n, O)) / dot(n, d)
-    float t = (dot(n, planePointVS) - dot(n, originVS)) / denom;
-
-    if (t < -kHitEps) return NaN;           // intersection behind origin
-    t = max(t, 0.0f);                       // snap tiny negatives
-
-    float3 posVS = originVS + d * t;
-
-    float4 clip = mul(proj, float4(posVS, 1.0f));
-    if (clip.w <= kWEps) return NaN;        // behind/on the eye
-
-    return clip.z / clip.w;                 // z_ndc (no saturate)
+    float4 v = mul(inverseProjMatrix, float4(0.0f, 0.0f, ndcZ, 1.0f));
+    return (abs(v.w) > 1e-12f) ? (v.z / v.w) : 0.0f;
 }
-
-float sphIntersect( in float3 ro, in float3 rd, in float3 ce, float ra )
-{
-    float3 oc = ro - ce;
-    float b = dot( oc, rd );
-    float c = dot( oc, oc ) - ra*ra;
-    float h = b*b - c;
-    if( h<0.0 ) return float(-1.0); // no intersection
-    h = sqrt( h );
-
-    return float( -b-h);
-}
-
-float intersectFitSphere(float3 posVS, float3 triangleVerticesVS[3], float3 vertexNormals[3], float4x4 projectionMatrix)
-{
-    float  max_r = 0.0f;
-    float3 c     = float3(0.0f, 0.0f, 0.0f);
-
-    for(int i = 0; i < 3; ++i)
-    {
-        float3 n = normalize(vertexNormals[i]);
-        float3 v2 = triangleVerticesVS[i] - triangleVerticesVS[(i + 1) % 3];
-        float3 v3 = triangleVerticesVS[i] - triangleVerticesVS[(i + 2) % 3];
-
-        float numerator     = dot(v3, v3) - dot(v2, v2);
-        float denominator   = 2.0f * dot(n, v3 - v2);
-
-        // Avoid division by zero
-        if (abs(denominator) < 1e-6) continue;
-
-        float t = numerator / denominator;
-        float3 current_c = triangleVerticesVS[i] - t * n;
-        float  r = abs(t);
-
-        // Choose the sphere max, for smallest z ( closest extent value)
-        if (r > max_r)
-        {
-            max_r   = r;
-            c       = current_c;
-        }
-    }
-    
-    float3 rayDir   = normalize(posVS);
-    float zVS       = sphIntersect(float3(0.0f, 0.0f, 0.0f), rayDir, c, max_r);
-
-    return ToNDCPosition(float3(posVS.x, posVS.y, zVS), projectionMatrix).z; // Convert to NDC Z
-}
-
-float intersectFitSphere2(float3 posVS, float3 verts[3], float3 normals[3], float4x4 proj)
-{
-    float numerator   = 0.0f;
-    float denominator = 0.0f;
-
-    for (int j = 1; j < 3; ++j)
-    {
-        float3 dp = verts[j]   - verts[0];   // p_j - p_0
-        float3 dn = normals[0] - normals[j]; // n_0 - n_j
-
-        numerator   += dot(dp, dn);
-        denominator += dot(dn, dn);
-    }
-
-    if (abs(denominator) < 1e-6f)
-        return ToNDCPosition(posVS, proj).z; // degenerate: flat triangle, fall back
-
-    float r = (numerator / denominator);
-
-    // --- Compute center (average over all three vertices for robustness) ---
-    float3 c = float3(0.0f, 0.0f, 0.0f);
-    for (int i = 0; i < 3; ++i)
-        c += verts[i] + r * normals[i];
-    c /= 3.0f;
-
-    // --- Intersect view ray with sphere, output conservative NDC depth ---
-    float3 rayDir = normalize(posVS);
-    float  t      = sphIntersect(float3(0.0f, 0.0f, 0.0f), rayDir, c, abs(r));
-
-    if (t < 0.0f)
-        return ToNDCPosition(posVS, proj).z; // ray missed sphere, fall back
-
-    float3 hitVS = rayDir * t;
-    return ToNDCPosition(hitVS, proj).z;
-}
-
-
-void evaluateExtentedDepth(
-    float depth,
-    out float  extentedDepthMin      = 0.0f,
-    out float  extentedDepthMax      = 0.0f)
-{
-    float intersectionDepth = 1.0f;
-
-    float2 c0 = float2(-0.5,-0.5);
-    float2 c1 = float2( 0.5,-0.5);
-    float2 c2 = float2( 0.5, 0.5);
-    float2 c3 = float2(-0.5, 0.5);
-
-    float zc = depth; // center depth
-    float gx = ddx_fine(zc);
-    float gy = ddy_fine(zc);
-    float z0 = zc + gx*c0.x + gy*c0.y;
-    float z1 = zc + gx*c1.x + gy*c1.y;
-    float z2 = zc + gx*c2.x + gy*c2.y;
-    float z3 = zc + gx*c3.x + gy*c3.y;
-    extentedDepthMax         = min(min(z0,z1), min(z2,z3));
-    extentedDepthMin         = max(max(z0,z1), max(z2,z3));
-}
-
-
-#endif // ERAA_EXTENT_DATA_ROUTINES_HLSLI
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

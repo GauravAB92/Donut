@@ -62,6 +62,9 @@ using namespace donut::math;
 #include <donut/shaders/skinning_cb.h>
 #include <donut/shaders/bindless.h>
 #include <unordered_set>
+#include <unordered_map>
+#include <algorithm>
+#include <cstring>
 
 using namespace donut::vfs;
 using namespace donut::engine;
@@ -823,10 +826,21 @@ inline void AppendBufferRange(nvrhi::BufferRange& range, size_t size, uint64_t& 
     currentBufferSize += range.byteSize;
 }
 
+// Builds the TriangleListWithAdjacency index buffer (6 indices per triangle: v0 a0 v1 a1 v2 a2).
+//
+// Two things matter here:
+// 1. Donut index values are RELATIVE to each geometry (primitive): the draw adds
+//    mesh->vertexOffset + geometry->vertexOffsetInMesh. So adjacency must be built per geometry,
+//    otherwise index 5 of primitive A gets paired with index 5 of primitive B.
+// 2. glTF splits vertices at UV / normal seams (same position, different index). Edges are therefore
+//    matched by POSITION (welded ids), not by raw index, so seams are not treated as open boundaries
+//    (which the GS would flag as discontinuity edges).
+// The triangle's own vertices (slots 0,2,4) keep their original indices (own normal / UV); the adjacent
+// vertices (slots 1,3,5) use the welded index, which the GS only reads for its position.
+// The output is laid out at 2 * (mesh->indexOffset + geometry->indexOffsetInMesh), matching the draw code.
 void donut::engine::Scene::CreateMeshAdjacencyBuffers(nvrhi::ICommandList* commandList)
 {
     std::unordered_set<BufferGroup*> processed;
-
 
     for (const auto& mesh : m_SceneGraph->GetMeshes())
     {
@@ -837,51 +851,76 @@ void donut::engine::Scene::CreateMeshAdjacencyBuffers(nvrhi::ICommandList* comma
             continue;
         processed.insert(buffers.get());
 
-        // Sort sub-meshes by their position in the flat buffer
-        std::vector<std::shared_ptr<MeshInfo>> subMeshes;
+        std::vector<uint32_t> allAdjIndices(buffers->indexData.size() * 2, 0u);
+        bool anyWritten = false;
+
         for (const auto& innerMesh : m_SceneGraph->GetMeshes())
         {
             if (innerMesh->buffers.get() != buffers.get())
                 continue;
-            if (innerMesh->totalIndices == 0)
-                continue;
-            subMeshes.push_back(innerMesh);
-        }
-        std::sort(subMeshes.begin(), subMeshes.end(),
-            [](const auto& a, const auto& b) {
-                return a->indexOffset < b->indexOffset;
-            });
 
-        // Build adjacency per-mesh, concatenate results
-        std::vector<uint32_t> allAdjIndices;
-        for (const auto& innerMesh : subMeshes)
-        {
-            // Indices should be in [vertexOffset, vertexOffset + totalVertices)
-            for (uint32_t i = innerMesh->indexOffset;
-                i < innerMesh->indexOffset + innerMesh->totalIndices; ++i)
+            for (const auto& geometry : innerMesh->geometries)
             {
-                assert(buffers->indexData[i] >= innerMesh->vertexOffset);
-                assert(buffers->indexData[i] < innerMesh->vertexOffset + innerMesh->totalVertices);
-            }
+                if (!geometry || geometry->numIndices < 3 || geometry->type != MeshGeometryPrimitiveType::Triangles)
+                    continue;
 
-            if (innerMesh->buffers.get() != buffers.get())
-                continue;
-            if (innerMesh->totalIndices == 0)
-                continue;
-            auto temp = std::make_shared<BufferGroup>();
-            temp->indexData = std::vector<uint32_t>(
-                buffers->indexData.begin() + innerMesh->indexOffset,
-                buffers->indexData.begin() + innerMesh->indexOffset + innerMesh->totalIndices);
-            temp->positionData = std::vector<dm::float3>(
-                buffers->positionData.begin() + innerMesh->vertexOffset,
-                buffers->positionData.begin() + innerMesh->vertexOffset + innerMesh->totalVertices);
-            GenerateHalfEdgeData(temp);
-            GenerateAdjacencyIndices(temp);
-            allAdjIndices.insert(allAdjIndices.end(),
-                temp->adjIndexData.begin(), temp->adjIndexData.end());
+                const uint32_t firstIndex  = innerMesh->indexOffset  + geometry->indexOffsetInMesh;
+                const uint32_t firstVertex = innerMesh->vertexOffset + geometry->vertexOffsetInMesh;
+                const uint32_t numIndices  = geometry->numIndices - geometry->numIndices % 3;
+                const uint32_t numVertices = geometry->numVertices;
+
+                if (size_t(firstIndex) + numIndices > buffers->indexData.size())
+                    continue;
+
+                const bool havePositions = size_t(firstVertex) + numVertices <= buffers->positionData.size();
+
+                // Weld by exact position: weld[i] = first vertex in this geometry with the same position
+                std::vector<uint32_t> weld(numVertices);
+                {
+                    struct PosKey { uint32_t x, y, z; bool operator==(const PosKey& o) const { return x == o.x && y == o.y && z == o.z; } };
+                    struct PosHash { size_t operator()(const PosKey& k) const { return (size_t(k.x) * 73856093u) ^ (size_t(k.y) * 19349663u) ^ (size_t(k.z) * 83492791u); } };
+                    std::unordered_map<PosKey, uint32_t, PosHash> firstAtPos;
+                    firstAtPos.reserve(numVertices);
+                    for (uint32_t v = 0; v < numVertices; ++v)
+                    {
+                        if (!havePositions) { weld[v] = v; continue; }
+                        const dm::float3& p = buffers->positionData[firstVertex + v];
+                        auto bits = [](float f) { f = (f == 0.0f) ? 0.0f : f; uint32_t u; memcpy(&u, &f, 4); return u; };   // -0 == +0
+                        PosKey key{ bits(p.x), bits(p.y), bits(p.z) };
+                        auto it = firstAtPos.find(key);
+                        if (it == firstAtPos.end()) { firstAtPos.emplace(key, v); weld[v] = v; }
+                        else                        { weld[v] = it->second; }
+                    }
+                }
+
+                auto temp = std::make_shared<BufferGroup>();
+                temp->indexData.resize(numIndices);
+                for (uint32_t i = 0; i < numIndices; ++i)
+                {
+                    const uint32_t idx = buffers->indexData[firstIndex + i];
+                    temp->indexData[i] = (idx < numVertices) ? weld[idx] : idx;
+                }
+
+                GenerateHalfEdgeData(temp);
+                GenerateAdjacencyIndices(temp);
+
+                if (temp->adjIndexData.size() != size_t(numIndices) * 2)
+                    continue;
+
+                // Own vertices keep their original index (seam-split normals / UVs)
+                for (uint32_t t = 0; t < numIndices / 3; ++t)
+                {
+                    temp->adjIndexData[t * 6 + 0] = buffers->indexData[firstIndex + t * 3 + 0];
+                    temp->adjIndexData[t * 6 + 2] = buffers->indexData[firstIndex + t * 3 + 1];
+                    temp->adjIndexData[t * 6 + 4] = buffers->indexData[firstIndex + t * 3 + 2];
+                }
+
+                std::copy(temp->adjIndexData.begin(), temp->adjIndexData.end(), allAdjIndices.begin() + size_t(firstIndex) * 2);
+                anyWritten = true;
+            }
         }
 
-        if (!allAdjIndices.empty())
+        if (anyWritten)
         {
             nvrhi::BufferDesc bufferDesc;
             bufferDesc.isIndexBuffer = true;

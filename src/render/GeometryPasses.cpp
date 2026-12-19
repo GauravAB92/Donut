@@ -230,6 +230,8 @@ void donut::render::RenderViewPerTriangle(
     nvrhi::ITexture* extentWrite,
     nvrhi::ITexture* offsetsRead,
     nvrhi::ITexture* offsetsWrite,
+    nvrhi::ITexture* rangeRead,
+    nvrhi::ITexture* rangeWrite,
 
     bool useGSAdjacency)
 {
@@ -291,6 +293,7 @@ void donut::render::RenderViewPerTriangle(
             commandList->copyTexture(depthRead, nvrhi::TextureSlice(), depthWrite, nvrhi::TextureSlice());
             commandList->copyTexture(extentRead, nvrhi::TextureSlice(), extentWrite, nvrhi::TextureSlice());
 			commandList->copyTexture(offsetsRead, nvrhi::TextureSlice(), offsetsWrite, nvrhi::TextureSlice());
+            commandList->copyTexture(rangeRead, nvrhi::TextureSlice(), rangeWrite, nvrhi::TextureSlice());
         }
     }
 }
