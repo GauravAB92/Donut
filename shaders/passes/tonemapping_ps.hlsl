@@ -57,6 +57,14 @@ float Luminance(float3 color)
     return 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
 }
 
+// Luma of the displayed (sRGB-encoded) colour, as FXAA and other post-tone-mapping filters expect
+float PerceptualLuma(float3 linearColor)
+{
+    float3 c = saturate(linearColor);
+    float3 srgb = lerp(c * 12.92, 1.055 * pow(c, 1.0 / 2.4) - 0.055, step(0.0031308, c));
+    return dot(srgb, float3(0.299, 0.587, 0.114));
+}
+
 float3 ConvertToLDR(float3 color)
 {
     float srcLuminance = Luminance(color);
@@ -123,10 +131,12 @@ void main(
 #endif
     o_rgba.rgb = ConvertToLDR(HdrColor.rgb);
 #endif
-    o_rgba.a = Luminance(o_rgba.rgb);
-
     if (g_ToneMapping.colorLUTTextureSize.x > 0)
     {
         o_rgba.rgb = ApplyColorLUT(o_rgba.rgb);
     }
+
+    // FXAA reads its luma from alpha. FXAA 3.11 expects perceptual luma: Rec. 601 weights on gamma-encoded
+    // colour, as displayed. The target is sRGB, so o_rgba.rgb is still linear here: encode it first.
+    o_rgba.a = PerceptualLuma(o_rgba.rgb);
 }

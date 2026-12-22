@@ -38,7 +38,7 @@ float4 FXAA_PS(
         float4(0,0,0,0),            // fxaaConsoleRcpFrameOpt  — unused (PC)
         float4(0,0,0,0),            // fxaaConsoleRcpFrameOpt2 — unused (PC)
         float4(0,0,0,0),            // fxaaConsole360RcpFrameOpt2 — unused (PC)
-        1.00f,                      // fxaaQualitySubpix       — 0.75 default
+        0.75f,                      // fxaaQualitySubpix       — 0.75 default (reference)
         0.125f,                     // fxaaQualityEdgeThreshold — 0.166 default
         0.0625f,                    // fxaaQualityEdgeThresholdMin — 0.0833 default
         0.0f,                       // fxaaConsoleEdgeSharpness — unused (PC)
