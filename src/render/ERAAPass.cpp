@@ -58,7 +58,7 @@ using namespace donut::math;
 #include <donut/app/DeviceManager.h>
 
 
-#include <donut/shaders/blit_cb.h>
+#include <donut/shaders/eraa_resolve_cb.h>
 
 using namespace donut::engine;
 using namespace donut::render;
@@ -110,14 +110,13 @@ void ERAAPass::Init(ShaderFactory& shaderFactory, const CreateParameters& params
         nvrhi::BindingLayoutDesc layoutDesc;
         layoutDesc.visibility = nvrhi::ShaderType::All;
         layoutDesc.bindings = {
-            nvrhi::BindingLayoutItem::PushConstants(0, sizeof(BlitConstants)),
+            nvrhi::BindingLayoutItem::PushConstants(0, sizeof(EraaResolveConstants)),
             nvrhi::BindingLayoutItem::Texture_SRV(0),
             nvrhi::BindingLayoutItem::Texture_SRV(1),
         };
 
         m_ResolveBindingLayout = m_Device->createBindingLayout(layoutDesc);
     }
-
 }
 
 void ERAAPass::ResetBindingCache()
@@ -433,7 +432,7 @@ void ERAAPass::Resolve(nvrhi::ICommandList* commandList, const ResolveParams& pa
 
     nvrhi::IShader* shader = nullptr;
 
-    if(!m_ResolvePipeline)
+    if(!m_ResolvePipeline || m_ResolveFramebufferInfo != fbinfo)
     {
         nvrhi::GraphicsPipelineDesc psoDesc;
         psoDesc.bindingLayouts = { m_ResolveBindingLayout };
@@ -443,7 +442,8 @@ void ERAAPass::Resolve(nvrhi::ICommandList* commandList, const ResolveParams& pa
         psoDesc.renderState.rasterState.setCullNone();
         psoDesc.renderState.depthStencilState.depthTestEnable = false;
         psoDesc.renderState.depthStencilState.stencilEnable = false;
-        m_ResolvePipeline = m_Device->createGraphicsPipeline(psoDesc, params.targetFramebuffer->getFramebufferInfo());
+        m_ResolvePipeline = m_Device->createGraphicsPipeline(psoDesc, fbinfo);
+        m_ResolveFramebufferInfo = fbinfo;
     }
 
     nvrhi::BindingSetDesc bindingSetDesc;
@@ -453,7 +453,7 @@ void ERAAPass::Resolve(nvrhi::ICommandList* commandList, const ResolveParams& pa
 
         bindingSetDesc.bindings = 
         {
-            nvrhi::BindingSetItem::PushConstants(0, sizeof(BlitConstants)),
+            nvrhi::BindingSetItem::PushConstants(0, sizeof(EraaResolveConstants)),
             nvrhi::BindingSetItem::Texture_SRV(0, params.unResolvedTexture,  params.unResolvedTextureFormat, sourceSubresources,  nvrhi::TextureDimension::Texture2D),
             nvrhi::BindingSetItem::Texture_SRV(1, params.eraaOffsetsTexture, params.eraaOffsetsTextureFormat, sourceSubresources,  nvrhi::TextureDimension::Texture2D)
         };
@@ -472,14 +472,16 @@ void ERAAPass::Resolve(nvrhi::ICommandList* commandList, const ResolveParams& pa
     state.viewport.addScissorRect(nvrhi::Rect(targetViewport));
 
 
-    BlitConstants blitConstants = {};
+    EraaResolveConstants resolveConstants = {};
+    resolveConstants.reversibleExposure = params.reversibleExposure;
+    BlitConstants& blitConstants = resolveConstants.blit;
     blitConstants.sourceOrigin = float2(params.sourceBox.m_mins);
     blitConstants.sourceSize = params.sourceBox.diagonal();
     blitConstants.targetOrigin = float2(params.targetBox.m_mins);
     blitConstants.targetSize = params.targetBox.diagonal();
 
     commandList->setGraphicsState(state);
-    commandList->setPushConstants(&blitConstants, sizeof(blitConstants));
+    commandList->setPushConstants(&resolveConstants, sizeof(resolveConstants));
 
     nvrhi::DrawArguments args;
     args.instanceCount = 1;

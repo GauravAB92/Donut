@@ -47,6 +47,7 @@ namespace donut::render
         float exposureBias = -0.5f;
         float whitePoint = 3.f;
         bool enableColorLUT = true;
+        bool filmicCurve = false;   // ACES-based curve in the style of Unreal Engine; whitePoint is not used
     };
 
     class ToneMappingPass
@@ -58,6 +59,7 @@ namespace donut::render
         nvrhi::ShaderHandle m_HistogramComputeShader;
         nvrhi::ShaderHandle m_ExposureComputeShader;
         uint32_t m_HistogramBins;
+        bool m_MultisampledSource;
 
         nvrhi::BufferHandle m_ToneMappingCB;
         nvrhi::BufferHandle m_HistogramBuffer;
@@ -91,6 +93,10 @@ namespace donut::render
             uint32_t numConstantBufferVersions = 16;
             nvrhi::IBuffer* exposureBufferOverride = nullptr;
             nvrhi::ITexture* colorLUT = nullptr;
+            // With more than one sample (2, 4 or 8), Render() tone maps each sample before averaging.
+            // The source is then supersampleFactor (1 or 2) times larger than the output in each direction.
+            uint32_t sourceSampleCount = 1;
+            uint32_t supersampleFactor = 1;
         };
 
         ToneMappingPass(
@@ -101,11 +107,15 @@ namespace donut::render
             const engine::ICompositeView& compositeView,
             const CreateParameters& params);
 
+        // Only with a multisampled source: each sample becomes sample * sourceScale + addedLight before tone mapping.
+        // addedLight is then required, and must be the same texture whenever the same sourceTexture is used.
         void Render(
             nvrhi::ICommandList* commandList,
             const ToneMappingParameters& params,
             const engine::ICompositeView& compositeView,
-            nvrhi::ITexture* sourceTexture);
+            nvrhi::ITexture* sourceTexture,
+            nvrhi::ITexture* addedLight = nullptr,
+            float sourceScale = 1.f);
 
         void SimpleRender(
             nvrhi::ICommandList* commandList,
@@ -114,6 +124,9 @@ namespace donut::render
             nvrhi::ITexture* sourceTexture);
 
         nvrhi::BufferHandle GetExposureBuffer();
+
+        // The factor applied to HDR colors ahead of the tone curve
+        static float GetExposure(const ToneMappingParameters& params);
         
         void AdvanceFrame(float frameTime);
 

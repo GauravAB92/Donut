@@ -62,6 +62,7 @@ ToneMappingPass::ToneMappingPass(
     const CreateParameters& params)
     : m_Device(device)
     , m_HistogramBins(params.histogramBins)
+    , m_MultisampledSource(params.sourceSampleCount > 1)
     , m_CommonPasses(commonPasses)
     , m_FramebufferFactory(framebufferFactory)
 {
@@ -77,6 +78,13 @@ ToneMappingPass::ToneMappingPass(
 
         m_HistogramComputeShader = shaderFactory->CreateAutoShader("donut/passes/histogram_cs.hlsl", "main", DONUT_MAKE_PLATFORM_SHADER(g_histogram_cs), &Macros, nvrhi::ShaderType::Compute);
         m_ExposureComputeShader = shaderFactory->CreateAutoShader("donut/passes/exposure_cs.hlsl", "main", DONUT_MAKE_PLATFORM_SHADER(g_exposure_cs), &Macros, nvrhi::ShaderType::Compute);
+
+        if (m_MultisampledSource)
+        {
+            assert(!params.isTextureArray);
+            Macros.push_back(ShaderMacro("SOURCE_SAMPLES", std::to_string(params.sourceSampleCount)));
+            Macros.push_back(ShaderMacro("SUPERSAMPLE_FACTOR", std::to_string(params.supersampleFactor)));
+        }
         m_PixelShader = shaderFactory->CreateAutoShader("donut/passes/tonemapping_ps.hlsl", "main", DONUT_MAKE_PLATFORM_SHADER(g_tonemapping_ps), &Macros, nvrhi::ShaderType::Pixel);
     }
 
@@ -178,6 +186,8 @@ ToneMappingPass::ToneMappingPass(
             nvrhi::BindingLayoutItem::Texture_SRV(2),
             nvrhi::BindingLayoutItem::Sampler(0)
         };
+        if (m_MultisampledSource)
+            layoutDesc.bindings.push_back(nvrhi::BindingLayoutItem::Texture_SRV(3));
         m_RenderBindingLayout = device->createBindingLayout(layoutDesc);
 
         nvrhi::GraphicsPipelineDesc pipelineDesc;
@@ -200,8 +210,12 @@ void ToneMappingPass::Render(
     nvrhi::ICommandList* commandList, 
     const ToneMappingParameters& params,
     const ICompositeView& compositeView,
-    nvrhi::ITexture* sourceTexture)
+    nvrhi::ITexture* sourceTexture,
+    nvrhi::ITexture* addedLight,
+    float sourceScale)
 {
+    assert(!m_MultisampledSource || addedLight);
+
     nvrhi::BindingSetHandle& bindingSet = m_RenderBindingSets[sourceTexture];
     if (!bindingSet)
     {
@@ -213,6 +227,8 @@ void ToneMappingPass::Render(
             nvrhi::BindingSetItem::Texture_SRV(2, m_ColorLUT),
             nvrhi::BindingSetItem::Sampler(0, m_CommonPasses->m_LinearClampSampler)
         };
+        if (m_MultisampledSource)
+            bindingSetDesc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(3, addedLight));
         bindingSet = m_Device->createBindingSet(bindingSetDesc, m_RenderBindingLayout);
     }
 
@@ -229,7 +245,9 @@ void ToneMappingPass::Render(
         bool enableColorLUT = params.enableColorLUT && m_ColorLUTSize > 0;
 
         ToneMappingConstants toneMappingConstants = {};
-        toneMappingConstants.exposureScale = ::exp2f(params.exposureBias);
+        toneMappingConstants.exposureScale = GetExposure(params) * FIXED_ADAPTED_LUMINANCE;
+        toneMappingConstants.filmicCurve = params.filmicCurve;
+        toneMappingConstants.sourceScale = sourceScale;
         toneMappingConstants.whitePointInvSquared = 1.f / powf(params.whitePoint, 2.f);
         toneMappingConstants.minAdaptedLuminance = params.minAdaptedLuminance;
         toneMappingConstants.maxAdaptedLuminance = params.maxAdaptedLuminance;
@@ -259,6 +277,12 @@ void ToneMappingPass::SimpleRender(
     ComputeExposure(commandList, params);
     Render(commandList, params, compositeView, sourceTexture);
     commandList->endMarker();
+}
+
+float ToneMappingPass::GetExposure(const ToneMappingParameters& params)
+{
+    // The filmic curve needs less exposure than the default one for a similar overall brightness
+    return ::exp2f(params.exposureBias) * (params.filmicCurve ? 0.283f : 1.f) / FIXED_ADAPTED_LUMINANCE;
 }
 
 nvrhi::BufferHandle ToneMappingPass::GetExposureBuffer()

@@ -24,13 +24,17 @@
 #define USE_GS_ADJACENCY_DATA 1
 #endif
 #define DEBUG_OFFSETS 0
-#define DETECT_IMPLICIT_EDGES 0
+#define DETECT_IMPLICIT_EDGES 1
 
 // Debug view ("Show AA Edges" in the UI). Set from C++ (ERAAPass::CreatePixelShader).
 // When 1, the offsets texture stores a debug color instead of LRUD offsets:
 // silhouette edges = white, discontinuity edges = yellow.
 #ifndef ERAA_SHOW_DETECTED_EDGES
 #define ERAA_SHOW_DETECTED_EDGES 0
+#endif
+
+#ifndef BOUNDARY_EDGE_DETECTION
+#define BOUNDARY_EDGE_DETECTION 1
 #endif
 
 #define ERAA_EDGE_BIT_SILHOUETTE     1u
@@ -89,14 +93,16 @@ out uint   o_edgeTypeMask)      // ERAA_EDGE_BIT_* of every AA edge type crossin
     	if(intersectEdgeWithPixel(posScreen, Input.posScreenSpace, edgeVertices, barycentricCoords, isConservativelyGenerated, true, LRUDOffsets, localxiyiA))
         { 
             #if USE_GS_ADJACENCY_DATA
-              /*  if(Input.isDiscontinuityEdge[edgeIdx])
+#if BOUNDARY_EDGE_DETECTION
+                if(Input.isDiscontinuityEdge[edgeIdx])
                 {
                     outputColor     = max(outputColor,  LRUDOffsets);
                     edgeType        = EdgeType::Edge_Discontinuity;
                     aaEdge          = true;
                     o_edgeTypeMask |= ERAA_EDGE_BIT_DISCONTINUITY;
                 }
-                else*/ 
+                else
+#endif
                 if(detectSilhouetteEdgeVS_GSADJ(normalize(Input.surfaceNormalVS), normalize(Input.adjSurfaceNormalsVS[edgeIdx]),viewVector))
                 {
                     outputColor     = max(outputColor,  LRUDOffsets);

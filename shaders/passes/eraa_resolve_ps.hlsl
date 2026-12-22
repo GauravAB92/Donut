@@ -1,4 +1,10 @@
 
+#include <donut/shaders/eraa_resolve_cb.h>
+#include <donut/shaders/reversible_tonemap.hlsli>
+#include <donut/shaders/binding_helpers.hlsli>
+
+DECLARE_PUSH_CONSTANTS(EraaResolveConstants, g_Resolve, 0, 0);
+
 Texture2D<float4>   t_Src           : register(t0);
 Texture2D<float4> u_eraaOffsets     : register(t1);
 
@@ -44,6 +50,14 @@ void main_ps(
         neighbors[i]     = t_Src[neighborPos].rgb;
     }    
 
+    const float exposure = g_Resolve.reversibleExposure;
+    if (exposure > 0)
+    {
+        // The inverse needs weights between 0 and 1 that add up to 1
+        float lr = max(L + R, 1.0f), ud = max(U + D, 1.0f);
+        L /= lr; R /= lr; U /= ud; D /= ud;
+    }
+
     // Precompute weights
     float w1LR          = 1.0f - L - R;
     float w1UD          = 1.0f - U - D;
@@ -70,6 +84,15 @@ void main_ps(
                                  wD   * neighbors[6] +
                                  wDR  * neighbors[7] +
                                  wC   * centerValue; 
+
+    if (exposure > 0)
+    {
+        const float weights[8] = { wUL, wU, wUR, wCL, wCR, wDL, wD, wDR };
+        blendedValue = ReversibleTonemapWithWeight(centerValue, wC, exposure);
+        [unroll]for (int n = 0; n < 8; n++)
+            blendedValue += ReversibleTonemapWithWeight(neighbors[n], weights[n], exposure);
+        blendedValue = ReversibleTonemapInvert(blendedValue, exposure);
+    }
 
     o_rgba = float4(blendedValue, 1.0);
 #endif

@@ -23,6 +23,9 @@
 #ifndef DEPTH_CB_H
 #define DEPTH_CB_H
 
+// Eye adaptation is off: the exposure is fixed, so that images can be compared
+#define FIXED_ADAPTED_LUMINANCE 0.05f
+
 struct ToneMappingConstants
 {
     uint2 viewOrigin;
@@ -45,6 +48,10 @@ struct ToneMappingConstants
 
     float2 colorLUTTextureSize;
     float2 colorLUTTextureSizeInv;
+
+    uint filmicCurve;
+    float sourceScale;      // only with SOURCE_SAMPLES > 1
+    uint2 padding;
 };
 
 #endif // DEPTH_CB_H

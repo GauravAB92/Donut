@@ -23,8 +23,21 @@
 #pragma pack_matrix(row_major)
 
 #include <donut/shaders/tonemapping_cb.h>
+#include <donut/shaders/filmic_tonemapping.hlsli>
 
-#if SOURCE_ARRAY
+// With SOURCE_SAMPLES > 1, every sample of the multisampled source is tone mapped on its own and the results are averaged.
+// The source is SUPERSAMPLE_FACTOR times larger than the output in each direction.
+#ifndef SOURCE_SAMPLES
+#define SOURCE_SAMPLES 1
+#endif
+#ifndef SUPERSAMPLE_FACTOR
+#define SUPERSAMPLE_FACTOR 1
+#endif
+
+#if SOURCE_SAMPLES > 1
+Texture2DMS<float4> t_Source : register(t0);
+Texture2D t_AddedLight : register(t3);      // same size as the source
+#elif SOURCE_ARRAY
 Texture2DArray t_Source : register(t0);
 #else
 Texture2D t_Source : register(t0);
@@ -52,10 +65,13 @@ float3 ConvertToLDR(float3 color)
         return 0;
 
     //float adaptedLuminance = asfloat(t_Exposure[0]);
-    float adaptedLuminance = 0.05;
+    float adaptedLuminance = FIXED_ADAPTED_LUMINANCE;
 
     if (adaptedLuminance <= 0)
         adaptedLuminance = g_ToneMapping.minAdaptedLuminance;
+
+    if (g_ToneMapping.filmicCurve != 0)
+        return FilmicToneMap(color * (g_ToneMapping.exposureScale / adaptedLuminance));
 
     float scaledLuminance = g_ToneMapping.exposureScale * srcLuminance / adaptedLuminance;
     float mappedLuminance = (scaledLuminance * (1 + scaledLuminance * g_ToneMapping.whitePointInvSquared)) / (1 + scaledLuminance);
@@ -89,13 +105,25 @@ void main(
 	in float2 uv : UV,
 	out float4 o_rgba : SV_Target)
 {
+#if SOURCE_SAMPLES > 1
+    float3 sum = 0;
+    for (int y = 0; y < SUPERSAMPLE_FACTOR; y++) for (int x = 0; x < SUPERSAMPLE_FACTOR; x++)
+    {
+        int2 p = int2(pos.xy) * SUPERSAMPLE_FACTOR + int2(x, y);
+        float3 added = t_AddedLight[p].rgb;
+        for (int i = 0; i < SOURCE_SAMPLES; i++)
+            sum += saturate(ConvertToLDR(t_Source.Load(p, i).rgb * g_ToneMapping.sourceScale + added));
+    }
+    o_rgba.rgb = sum / (SOURCE_SAMPLES * SUPERSAMPLE_FACTOR * SUPERSAMPLE_FACTOR);
+#else
 #if SOURCE_ARRAY
     float4 HdrColor = t_Source[uint3(pos.xy, g_ToneMapping.sourceSlice)];
 #else
     float4 HdrColor = t_Source[pos.xy];
 #endif
     o_rgba.rgb = ConvertToLDR(HdrColor.rgb);
-    o_rgba.a = Luminance(o_rgba);
+#endif
+    o_rgba.a = Luminance(o_rgba.rgb);
 
     if (g_ToneMapping.colorLUTTextureSize.x > 0)
     {

@@ -1117,6 +1117,7 @@ bool GltfImporter::Load(
             const cgltf_accessor* normals = nullptr;
             const cgltf_accessor* tangents = nullptr;
             const cgltf_accessor* texcoords = nullptr;
+            const cgltf_accessor* texcoords2 = nullptr;
             const cgltf_accessor* joint_weights = nullptr;
             const cgltf_accessor* joint_indices = nullptr;
             const cgltf_accessor* radius = nullptr;
@@ -1147,6 +1148,8 @@ bool GltfImporter::Load(
                     assert(attr.data->component_type == cgltf_component_type_r_32f);
                     if (attr.index == 0)
                         texcoords = attr.data;
+                    else if (attr.index == 1)
+                        texcoords2 = attr.data;
                     break;
                 case cgltf_attribute_type_joints:
                     assert(attr.data->type == cgltf_type_vec4);
@@ -1326,6 +1329,22 @@ bool GltfImporter::Load(
                 {
                     *texcoordDst = float2(0.f);
                     ++texcoordDst;
+                }
+            }
+
+            if (texcoords2)
+            {
+                // Allocated on first use, because few models have a second set (for example for lightmaps)
+                if (buffers->texcoord2Data.empty())
+                    buffers->texcoord2Data.resize(buffers->texcoord1Data.size(), float2(0.f));
+
+                assert(texcoords2->count == positions->count);
+                auto [texcoordSrc, texcoordStride] = cgltf_buffer_iterator(texcoords2, sizeof(float) * 2);
+                float2* texcoordDst = buffers->texcoord2Data.data() + totalVertices;
+                for (size_t v_idx = 0; v_idx < texcoords2->count; v_idx++)
+                {
+                    *texcoordDst++ = (const float*)texcoordSrc;
+                    texcoordSrc += texcoordStride;
                 }
             }
 

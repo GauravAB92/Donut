@@ -133,6 +133,9 @@ namespace donut::render
             //Input textures
             nvrhi::ITexture* unResolvedTexture = nullptr;
             nvrhi::ITexture* eraaOffsetsTexture = nullptr;
+
+            // For HDR input: > 0 blends with a reversible tone mapper applied to color * exposure, see reversible_tonemap.hlsli
+            float reversibleExposure = 0.f;
         };
 
     protected:
@@ -157,6 +160,7 @@ namespace donut::render
         nvrhi::BindingSetHandle m_ShaderBindingSet;
 
 		nvrhi::GraphicsPipelineHandle m_ResolvePipeline;
+		nvrhi::FramebufferInfo m_ResolveFramebufferInfo;
 
 		bool m_UseGSAdjacency = false;
         bool m_TrackLiveness = true;
