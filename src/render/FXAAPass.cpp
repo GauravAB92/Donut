@@ -38,6 +38,7 @@ FXAAPass::FXAAPass(nvrhi::IDevice* device,
 	constantBufferDesc.debugName = "FXAAConstantBuffer";
 	constantBufferDesc.isConstantBuffer = true;
 	constantBufferDesc.isVolatile = true;
+	constantBufferDesc.maxVersions = engine::c_MaxRenderPassConstantBufferVersions;	// required for a volatile buffer: without it, NVRHI's validation layer (-debug) rejects the buffer
 
 	m_ConstantBuffer = m_Device->createBuffer(constantBufferDesc);
 	
