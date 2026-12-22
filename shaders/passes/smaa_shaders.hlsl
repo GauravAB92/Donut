@@ -16,7 +16,19 @@ cbuffer SMAAConstants : register(b0) {
 // (current - previous) in texture coordinates, as for motion blur
 #define SMAA_DECODE_VELOCITY(sample) (-(sample).rg * SMAA_RT_METRICS.xy)
 
+// SMAA_QUALITY: 0 = SMAA_PRESET_LOW, 1 = MEDIUM, 2 = HIGH, 3 = ULTRA
+#ifndef SMAA_QUALITY
+#define SMAA_QUALITY 2
+#endif
+#if SMAA_QUALITY == 0
+#define SMAA_PRESET_LOW
+#elif SMAA_QUALITY == 1
+#define SMAA_PRESET_MEDIUM
+#elif SMAA_QUALITY == 3
+#define SMAA_PRESET_ULTRA
+#else
 #define SMAA_PRESET_HIGH
+#endif
 #define SMAA_REPROJECTION 1
 
 

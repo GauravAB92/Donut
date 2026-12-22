@@ -16,6 +16,9 @@ namespace donut::engine
 
 namespace donut::render
 {
+	// SMAA.hlsl's quality presets
+	enum class SMAAQuality { Low, Medium, High, Ultra };
+
 	class SMAAPass
 	{
 	private:
@@ -39,6 +42,7 @@ namespace donut::render
 		nvrhi::GraphicsPipelineHandle 			m_EdgesPSO;
 		nvrhi::GraphicsPipelineHandle			m_WeightsPSO;
 		nvrhi::GraphicsPipelineHandle			m_BlendPSO;
+		nvrhi::GraphicsPipelineHandle			m_BlendHalfPSO;		// S2x and 4x: the second sample, blended at 0.5
 		nvrhi::GraphicsPipelineHandle			m_ResolvePSO;
 
 
@@ -59,12 +63,14 @@ namespace donut::render
 
 		nvrhi::BindingLayoutHandle				m_BindingLayoutEdgeDetection;
 		nvrhi::BindingSetHandle					m_BindingSetEdgeDetection;
+		nvrhi::BindingSetHandle					m_BindingSetEdgeDetection1;		// S2x and 4x: sample 1
 
 		nvrhi::BindingLayoutHandle				m_BindingLayoutWeightsCalc;
 		nvrhi::BindingSetHandle					m_BindingSetWeightsCalc;
 
 		nvrhi::BindingLayoutHandle				m_BindingLayoutNeighborBlend;
 		nvrhi::BindingSetHandle					m_BindingSetNeighborBlend;
+		nvrhi::BindingSetHandle					m_BindingSetNeighborBlend1;		// S2x and 4x: sample 1
 
 		nvrhi::BindingLayoutHandle				m_BindingLayoutResolve;
 		nvrhi::BindingSetHandle					m_BindingSetResolveA;
@@ -77,7 +83,9 @@ namespace donut::render
 	public:
 		struct CreateParameters
 		{
-			nvrhi::ITexture* unresolvedColor = nullptr;
+			nvrhi::ITexture* unresolvedColor = nullptr;			// SMAA S2x and 4x: sample 0 of the MSAA 2x image, tone mapped
+			nvrhi::ITexture* unresolvedColorSample1 = nullptr;	// SMAA S2x and 4x only: sample 1, tone mapped
+			SMAAQuality quality = SMAAQuality::High;
 			nvrhi::ITexture* edgesTexture = nullptr;
 			nvrhi::ITexture* weightsTexture = nullptr;
 			nvrhi::ITexture* motionVectorsTex = nullptr;
@@ -100,17 +108,20 @@ namespace donut::render
 			const engine::ICompositeView& compositeView,
 			const CreateParameters& params);
 
-		// temporal: SMAA T2x (the view must be jittered by GetCurrentPixelOffset, and AdvanceFrame called each frame);
-		// otherwise SMAA 1x, which skips the temporal resolve
+		// The SMAA modes: 1x; T2x = temporal; S2x = spatial; 4x = both.
+		// temporal: the view must be jittered by GetCurrentPixelOffset(spatial), and AdvanceFrame called each frame.
+		// spatial: the scene is rendered with MSAA 2x in the standard sample pattern, and its two samples are tone mapped
+		// separately into unresolvedColor and unresolvedColorSample1.
 		void Resolve(
 			nvrhi::ICommandList* commandList,
 			const engine::ICompositeView& compositeView,
-			bool temporal
+			bool temporal,
+			bool spatial = false
 		);
 
 
 		void AdvanceFrame();
-		dm::float2 GetCurrentPixelOffset();
+		dm::float2 GetCurrentPixelOffset(bool spatial = false);
 
 		int m_FrameIndex = 0;
 

@@ -29,9 +29,22 @@ cbuffer c_TemporalAA : register(b0)
     TemporalAntiAliasingConstants g_TemporalAA;
 };
 
+// DEPTH_SAMPLES > 1: a multisampled depth buffer, of which sample 0 is used
+#ifndef DEPTH_SAMPLES
+#define DEPTH_SAMPLES 1
+#endif
+#if DEPTH_SAMPLES > 1
+Texture2DMS<float> t_GBufferDepth : register(t0);
+#if USE_STENCIL
+Texture2DMS<uint2> t_GBufferStencil : register(t1);
+#endif
+#define LOAD_SAMPLE_0(tex, pos) tex.Load(int2(pos), 0)
+#else
 Texture2D<float> t_GBufferDepth : register(t0);
 #if USE_STENCIL
 Texture2D<uint2> t_GBufferStencil : register(t1);
+#endif
+#define LOAD_SAMPLE_0(tex, pos) tex[pos]
 #endif
 
 void main(
@@ -43,11 +56,11 @@ void main(
     o_color = 0;
 
 #if USE_STENCIL
-    uint stencil = t_GBufferStencil[i_position.xy].y;
+    uint stencil = LOAD_SAMPLE_0(t_GBufferStencil, i_position.xy).y;
     if ((stencil & g_TemporalAA.stencilMask) == g_TemporalAA.stencilMask)
         discard;
 #endif
-    float depth = t_GBufferDepth[i_position.xy].x;
+    float depth = LOAD_SAMPLE_0(t_GBufferDepth, i_position.xy).x;
 
     if (depth <= 0.0000001f) 
     {

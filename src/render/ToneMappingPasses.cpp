@@ -84,6 +84,9 @@ ToneMappingPass::ToneMappingPass(
             assert(!params.isTextureArray);
             Macros.push_back(ShaderMacro("SOURCE_SAMPLES", std::to_string(params.sourceSampleCount)));
             Macros.push_back(ShaderMacro("SUPERSAMPLE_FACTOR", std::to_string(params.supersampleFactor)));
+            assert(!params.separateSamples || (params.sourceSampleCount == 2 && params.supersampleFactor == 1));
+            if (params.separateSamples)
+                Macros.push_back(ShaderMacro("SEPARATE_SAMPLES", "1"));
         }
         m_PixelShader = shaderFactory->CreateAutoShader("donut/passes/tonemapping_ps.hlsl", "main", DONUT_MAKE_PLATFORM_SHADER(g_tonemapping_ps), &Macros, nvrhi::ShaderType::Pixel);
     }

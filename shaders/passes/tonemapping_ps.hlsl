@@ -33,6 +33,10 @@
 #ifndef SUPERSAMPLE_FACTOR
 #define SUPERSAMPLE_FACTOR 1
 #endif
+// With SEPARATE_SAMPLES (and SOURCE_SAMPLES 2), the two samples are tone mapped into two targets instead, as SMAA S2x needs
+#ifndef SEPARATE_SAMPLES
+#define SEPARATE_SAMPLES 0
+#endif
 
 #if SOURCE_SAMPLES > 1
 Texture2DMS<float4> t_Source : register(t0);
@@ -108,6 +112,27 @@ float3 ApplyColorLUT(float3 color)
 }
 
 
+#if SEPARATE_SAMPLES
+// The end of main below, for one tone-mapped color
+float4 FinishLDR(float3 rgb)
+{
+    if (g_ToneMapping.colorLUTTextureSize.x > 0)
+        rgb = ApplyColorLUT(rgb);
+    return float4(rgb, PerceptualLuma(rgb));
+}
+
+void main(
+	in float4 pos : SV_Position,
+	in float2 uv : UV,
+	out float4 o_sample0 : SV_Target0,
+	out float4 o_sample1 : SV_Target1)
+{
+    int2 p = int2(pos.xy);
+    float3 added = t_AddedLight[p].rgb;
+    o_sample0 = FinishLDR(saturate(ConvertToLDR(t_Source.Load(p, 0).rgb * g_ToneMapping.sourceScale + added)));
+    o_sample1 = FinishLDR(saturate(ConvertToLDR(t_Source.Load(p, 1).rgb * g_ToneMapping.sourceScale + added)));
+}
+#else
 void main(
 	in float4 pos : SV_Position,
 	in float2 uv : UV,
@@ -140,3 +165,4 @@ void main(
     // colour, as displayed. The target is sRGB, so o_rgba.rgb is still linear here: encode it first.
     o_rgba.a = PerceptualLuma(o_rgba.rgb);
 }
+#endif

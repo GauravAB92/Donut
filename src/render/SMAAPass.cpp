@@ -10,6 +10,8 @@ using namespace donut::math;
 
 #include <nvrhi/utils.h>
 #include <assert.h>
+#include <string>
+#include <vector>
 
 using namespace donut::engine;
 using namespace donut::render;
@@ -62,18 +64,19 @@ SMAAPass::SMAAPass(
 	assert(feedback1Desc.format == feedback2Desc.format);
 
 
-	//Shaders
-	m_VSEdgeDetection = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "EdgeDetectionVS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_edge_vs), nullptr, nvrhi::ShaderType::Vertex);
-	m_PSEdgeDetection = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "EdgeDetectionPS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_edge_ps), nullptr, nvrhi::ShaderType::Pixel);
+	//Shaders, compiled for the quality preset (SMAA_QUALITY 0-3 = SMAA_PRESET_LOW, MEDIUM, HIGH, ULTRA)
+	std::vector<engine::ShaderMacro> macros = { engine::ShaderMacro("SMAA_QUALITY", std::to_string(int(params.quality))) };
+	m_VSEdgeDetection = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "EdgeDetectionVS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_edge_vs), &macros, nvrhi::ShaderType::Vertex);
+	m_PSEdgeDetection = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "EdgeDetectionPS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_edge_ps), &macros, nvrhi::ShaderType::Pixel);
 
-	m_VSWeightsCalc = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "WeightsCalcVS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_weights_vs), nullptr, nvrhi::ShaderType::Vertex);
-	m_PSWeightsCalc = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "WeightsCalcPS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_weights_ps), nullptr, nvrhi::ShaderType::Pixel);
+	m_VSWeightsCalc = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "WeightsCalcVS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_weights_vs), &macros, nvrhi::ShaderType::Vertex);
+	m_PSWeightsCalc = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "WeightsCalcPS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_weights_ps), &macros, nvrhi::ShaderType::Pixel);
 
-	m_VSNeighborBlend = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "NeighborBlendVS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_blend_vs), nullptr, nvrhi::ShaderType::Vertex);
-	m_PSNeighborBlend = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "NeighborBlendPS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_blend_ps), nullptr, nvrhi::ShaderType::Pixel);
+	m_VSNeighborBlend = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "NeighborBlendVS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_blend_vs), &macros, nvrhi::ShaderType::Vertex);
+	m_PSNeighborBlend = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "NeighborBlendPS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_blend_ps), &macros, nvrhi::ShaderType::Pixel);
 
-	m_VSTemporalResolve = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "TemporalResolveVS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_resolve_vs), nullptr, nvrhi::ShaderType::Vertex);
-	m_PSTemporalResolve = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "TemporalResolvePS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_resolve_ps), nullptr, nvrhi::ShaderType::Pixel);
+	m_VSTemporalResolve = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "TemporalResolveVS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_resolve_vs), &macros, nvrhi::ShaderType::Vertex);
+	m_PSTemporalResolve = shaderFactory->CreateAutoShader("donut/passes/smaa_shaders.hlsl", "TemporalResolvePS", DONUT_MAKE_PLATFORM_SHADER(g_smaa_resolve_ps), &macros, nvrhi::ShaderType::Pixel);
 
 	//Constant Buffer
 	nvrhi::BufferDesc constantBufferDesc;
@@ -149,6 +152,12 @@ SMAAPass::SMAAPass(
 		};
 
 		nvrhi::utils::CreateBindingSetAndLayout(device, nvrhi::ShaderType::AllGraphics, 0, bindingSetDesc, m_BindingLayoutEdgeDetection, m_BindingSetEdgeDetection);
+
+		if (params.unresolvedColorSample1)
+		{
+			bindingSetDesc.bindings[0] = nvrhi::BindingSetItem::Texture_SRV(0, params.unresolvedColorSample1, EdgeDetectionFormat(params.unresolvedColorSample1));
+			m_BindingSetEdgeDetection1 = device->createBindingSet(bindingSetDesc, m_BindingLayoutEdgeDetection);
+		}
 	}
 
 	{ //Weights Calculation
@@ -173,6 +182,12 @@ SMAAPass::SMAAPass(
 		};
 
 		nvrhi::utils::CreateBindingSetAndLayout(device, nvrhi::ShaderType::AllGraphics, 0, bindingSetDesc, m_BindingLayoutNeighborBlend, m_BindingSetNeighborBlend);
+
+		if (params.unresolvedColorSample1)
+		{
+			bindingSetDesc.bindings[0] = nvrhi::BindingSetItem::Texture_SRV(0, params.unresolvedColorSample1);
+			m_BindingSetNeighborBlend1 = device->createBindingSet(bindingSetDesc, m_BindingLayoutNeighborBlend);
+		}
 	}
 
 	{ //Temporal Resolve
@@ -242,6 +257,12 @@ SMAAPass::SMAAPass(
 
 		nvrhi::FramebufferInfo framebufferInfo = m_BlendBuffer->GetFramebufferInfo();
 		m_BlendPSO = device->createGraphicsPipeline(psoDesc, framebufferInfo);
+
+		// S2x: "The second run should alpha blend with the existing final buffer using a blending factor of 0.5"
+		psoDesc.renderState.blendState.targets[0].enableBlend()
+			.setSrcBlend(nvrhi::BlendFactor::ConstantColor).setDestBlend(nvrhi::BlendFactor::OneMinusConstantColor)
+			.setSrcBlendAlpha(nvrhi::BlendFactor::ConstantColor).setDestBlendAlpha(nvrhi::BlendFactor::OneMinusConstantColor);
+		m_BlendHalfPSO = device->createGraphicsPipeline(psoDesc, framebufferInfo);
 	}
 
 	{ //Resolve
@@ -261,11 +282,13 @@ SMAAPass::SMAAPass(
 
 }
 
-void donut::render::SMAAPass::Resolve(nvrhi::ICommandList* commandList, const engine::ICompositeView& compositeView, bool temporal)
+void donut::render::SMAAPass::Resolve(nvrhi::ICommandList* commandList, const engine::ICompositeView& compositeView, bool temporal, bool spatial)
 {
 	assert(m_EdgesPSO);
 	assert(m_WeightsPSO);
 	assert(m_BlendPSO);
+	assert(!spatial || m_BindingSetEdgeDetection1);	// S2x and 4x need unresolvedColorSample1
+	spatial = spatial && m_BindingSetEdgeDetection1;
 
 	commandList->beginMarker("SMAA");
 	for (uint viewIndex = 0; viewIndex < compositeView.GetNumChildViews(ViewType::PLANAR); viewIndex++)
@@ -278,13 +301,22 @@ void donut::render::SMAAPass::Resolve(nvrhi::ICommandList* commandList, const en
 
 		const nvrhi::Viewport& inputViewport = viewportState.viewports[0];
 
+		// One full SMAA 1x pipeline per sample: once, or for S2x and 4x on each of the two separated samples
+		for (int sample = 0; sample < (spatial ? 2 : 1); sample++)
+		{
 		SMAAConstantsAligned smaaConstants;
-		// Subsample indices from SMAA.hlsl: 0 for SMAA 1x; for T2x, (1, 1, 1, 0) and (2, 2, 2, 0) on alternate frames,
-		// paired with the jitter that GetCurrentPixelOffset returns
-		if (!temporal)
-			smaaConstants.subsampleIndices = float4(0.f);
+		// Subsample indices, from SMAA.hlsl (@SUBSAMPLE_INDICES and the 4x table): 0 for SMAA 1x; for T2x, (1, 1, 1, 0) and
+		// (2, 2, 2, 0) on alternate frames, paired with the jitter that GetCurrentPixelOffset returns; for S2x, the same per
+		// MSAA sample; for 4x, per frame and sample
+		static const float4 indices4x[2][2] = {
+			{ float4(5.f, 3.f, 1.f, 3.f), float4(4.f, 6.f, 2.f, 3.f) },
+			{ float4(3.f, 5.f, 1.f, 4.f), float4(6.f, 4.f, 2.f, 4.f) } };
+		if (temporal && spatial)
+			smaaConstants.subsampleIndices = indices4x[m_FrameIndex][sample];
+		else if (temporal || spatial)
+			smaaConstants.subsampleIndices = (spatial ? sample : m_FrameIndex) == 0 ? float4(1.f, 1.f, 1.f, 0.f) : float4(2.f, 2.f, 2.f, 0.f);
 		else
-			smaaConstants.subsampleIndices = m_FrameIndex == 0 ? float4(1.f, 1.f, 1.f, 0.f) : float4(2.f, 2.f, 2.f, 0.f);
+			smaaConstants.subsampleIndices = float4(0.f);
 
 		smaaConstants.rtMetrics = float4(
 			1.0f / inputViewport.width(), 1.0f / inputViewport.height(),
@@ -298,7 +330,7 @@ void donut::render::SMAAPass::Resolve(nvrhi::ICommandList* commandList, const en
 			nvrhi::GraphicsState state;
 			state.pipeline = m_EdgesPSO;
 			state.framebuffer = m_EdgesBuffer->GetFramebuffer(*view);
-			state.bindings = { m_BindingSetShared, m_BindingSetEdgeDetection };
+			state.bindings = { m_BindingSetShared, sample == 0 ? m_BindingSetEdgeDetection : m_BindingSetEdgeDetection1 };
 			state.viewport = viewportState;
 			commandList->setGraphicsState(state);
 
@@ -326,16 +358,18 @@ void donut::render::SMAAPass::Resolve(nvrhi::ICommandList* commandList, const en
 		//Blending
 		{
 			nvrhi::GraphicsState state;
-			state.pipeline = m_BlendPSO;
+			state.pipeline = sample == 0 ? m_BlendPSO : m_BlendHalfPSO;
 			state.framebuffer = m_BlendBuffer->GetFramebuffer(*view);
-			state.bindings = { m_BindingSetShared,  m_BindingSetNeighborBlend };
+			state.bindings = { m_BindingSetShared, sample == 0 ? m_BindingSetNeighborBlend : m_BindingSetNeighborBlend1 };
 			state.viewport = viewportState;
+			state.blendConstantColor = nvrhi::Color(0.5f);
 			commandList->setGraphicsState(state);
 
 			nvrhi::DrawArguments args;
 			args.instanceCount = 1;
 			args.vertexCount = 3;
 			commandList->draw(args);
+		}
 		}
 
 		//Resolve Temporally
@@ -366,8 +400,12 @@ void SMAAPass::AdvanceFrame()
 	m_FrameIndex = (m_FrameIndex + 1) % 2;
 }
 
-float2 SMAAPass::GetCurrentPixelOffset()
+float2 SMAAPass::GetCurrentPixelOffset(bool spatial)
 {
+	// SMAA 4x: camera jitter (0.125, 0.125) on frame 0, (-0.125, -0.125) on frame 1, y up; converted as below
+	if (spatial)
+		return (m_FrameIndex == 0) ? float2(-0.125f, 0.125f) : float2(0.125f, -0.125f);
+
 	// SMAA.hlsl's T2x table: camera jitter (0.25, -0.25) with subsample indices (1, 1, 1, 0), (-0.25, 0.25) with
 	// (2, 2, 2, 0), y up. Donut's offset moves the image, opposite to the camera, with y down. Of the four pairings
 	// tried, this one removed the most edge error against MSAA 8x.

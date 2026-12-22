@@ -96,6 +96,7 @@ TemporalAntiAliasingPass::TemporalAntiAliasingPass(
 
     std::vector<ShaderMacro> MotionVectorMacros;
     MotionVectorMacros.push_back(ShaderMacro("USE_STENCIL", useStencil ? "1" : "0"));
+    MotionVectorMacros.push_back(ShaderMacro("DEPTH_SAMPLES", std::to_string(params.sourceDepth ? params.sourceDepth->getDesc().sampleCount : 1)));
     m_MotionVectorPS = shaderFactory->CreateAutoShader("donut/passes/motion_vectors_ps.hlsl", "main", DONUT_MAKE_PLATFORM_SHADER(g_motion_vectors_ps), &MotionVectorMacros, nvrhi::ShaderType::Pixel);
     
     std::vector<ShaderMacro> ResolveMacros;

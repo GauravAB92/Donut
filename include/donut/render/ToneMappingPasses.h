@@ -97,6 +97,9 @@ namespace donut::render
             // The source is then supersampleFactor (1 or 2) times larger than the output in each direction.
             uint32_t sourceSampleCount = 1;
             uint32_t supersampleFactor = 1;
+            // With sourceSampleCount 2 (and supersampleFactor 1): tone map the two samples into the framebuffer's
+            // first two targets instead of averaging them, for SMAA S2x
+            bool separateSamples = false;
         };
 
         ToneMappingPass(
