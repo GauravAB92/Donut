@@ -21,6 +21,19 @@ struct SMAAConstantsAligned
 	float      padding[56];
 };
 
+// Edge detection must see gamma-encoded colour (SMAA.hlsl: "colorTexGamma"), while blending reads the same texture
+// through its sRGB view. An sRGB texture created typeless can be read both ways.
+static nvrhi::Format EdgeDetectionFormat(nvrhi::ITexture* color)
+{
+	const nvrhi::TextureDesc& desc = color->getDesc();
+	if (desc.format == nvrhi::Format::SRGBA8_UNORM && desc.isTypeless)
+		return nvrhi::Format::RGBA8_UNORM;
+	if (desc.format == nvrhi::Format::SBGRA8_UNORM && desc.isTypeless)
+		return nvrhi::Format::BGRA8_UNORM;
+	assert(desc.format != nvrhi::Format::SRGBA8_UNORM && desc.format != nvrhi::Format::SBGRA8_UNORM);	// make it typeless
+	return nvrhi::Format::UNKNOWN;
+}
+
 SMAAPass::SMAAPass(
 	nvrhi::IDevice* device,
 	nvrhi::ICommandList* commandList,
@@ -132,7 +145,7 @@ SMAAPass::SMAAPass(
 		nvrhi::BindingSetDesc bindingSetDesc;
 		bindingSetDesc.bindings =
 		{
-			nvrhi::BindingSetItem::Texture_SRV(0, params.unresolvedColor), // colorTexGamma
+			nvrhi::BindingSetItem::Texture_SRV(0, params.unresolvedColor, EdgeDetectionFormat(params.unresolvedColor)), // colorTexGamma
 		};
 
 		nvrhi::utils::CreateBindingSetAndLayout(device, nvrhi::ShaderType::AllGraphics, 0, bindingSetDesc, m_BindingLayoutEdgeDetection, m_BindingSetEdgeDetection);
@@ -248,7 +261,7 @@ SMAAPass::SMAAPass(
 
 }
 
-void donut::render::SMAAPass::Resolve(nvrhi::ICommandList* commandList, const engine::ICompositeView& compositeView)
+void donut::render::SMAAPass::Resolve(nvrhi::ICommandList* commandList, const engine::ICompositeView& compositeView, bool temporal)
 {
 	assert(m_EdgesPSO);
 	assert(m_WeightsPSO);
@@ -266,12 +279,12 @@ void donut::render::SMAAPass::Resolve(nvrhi::ICommandList* commandList, const en
 		const nvrhi::Viewport& inputViewport = viewportState.viewports[0];
 
 		SMAAConstantsAligned smaaConstants;
-		smaaConstants.subsampleIndices = m_FrameIndex == 0 ? float4(
-			1.0f, 1.0f, 1.f, 0.0f
-		)
-			: float4(
-				2.0f, 2.0f, 2.0f, 0.0f
-			);
+		// Subsample indices from SMAA.hlsl: 0 for SMAA 1x; for T2x, (1, 1, 1, 0) and (2, 2, 2, 0) on alternate frames,
+		// paired with the jitter that GetCurrentPixelOffset returns
+		if (!temporal)
+			smaaConstants.subsampleIndices = float4(0.f);
+		else
+			smaaConstants.subsampleIndices = m_FrameIndex == 0 ? float4(1.f, 1.f, 1.f, 0.f) : float4(2.f, 2.f, 2.f, 0.f);
 
 		smaaConstants.rtMetrics = float4(
 			1.0f / inputViewport.width(), 1.0f / inputViewport.height(),
@@ -326,6 +339,7 @@ void donut::render::SMAAPass::Resolve(nvrhi::ICommandList* commandList, const en
 		}
 
 		//Resolve Temporally
+		if (temporal)
 		{
 			nvrhi::IBindingSet* currentResolveSet = (m_FrameIndex == 0) ? m_BindingSetResolveA : m_BindingSetResolveB;
 			nvrhi::IFramebuffer* currentTarget = (m_FrameIndex == 0) ? m_ResolveBuffer2->GetFramebuffer(*view) : m_ResolveBuffer1->GetFramebuffer(*view);
@@ -354,6 +368,9 @@ void SMAAPass::AdvanceFrame()
 
 float2 SMAAPass::GetCurrentPixelOffset()
 {
-	return (m_FrameIndex == 0) ? float2(-0.25f, 0.25f) : float2(0.25f, -0.25f);
+	// SMAA.hlsl's T2x table: camera jitter (0.25, -0.25) with subsample indices (1, 1, 1, 0), (-0.25, 0.25) with
+	// (2, 2, 2, 0), y up. Donut's offset moves the image, opposite to the camera, with y down. Of the four pairings
+	// tried, this one removed the most edge error against MSAA 8x.
+	return (m_FrameIndex == 0) ? float2(-0.25f, -0.25f) : float2(0.25f, 0.25f);
 
 }

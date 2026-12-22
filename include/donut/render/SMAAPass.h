@@ -100,9 +100,12 @@ namespace donut::render
 			const engine::ICompositeView& compositeView,
 			const CreateParameters& params);
 
+		// temporal: SMAA T2x (the view must be jittered by GetCurrentPixelOffset, and AdvanceFrame called each frame);
+		// otherwise SMAA 1x, which skips the temporal resolve
 		void Resolve(
 			nvrhi::ICommandList* commandList,
-			const engine::ICompositeView& compositeView
+			const engine::ICompositeView& compositeView,
+			bool temporal
 		);
 
 

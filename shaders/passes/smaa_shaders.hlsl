@@ -12,6 +12,10 @@ cbuffer SMAAConstants : register(b0) {
 
 #define SMAA_RT_METRICS rtMetrics   // Override before include
 
+// Donut's motion vectors hold (previous - current) window position in pixels; SMAA expects the velocity
+// (current - previous) in texture coordinates, as for motion blur
+#define SMAA_DECODE_VELOCITY(sample) (-(sample).rg * SMAA_RT_METRICS.xy)
+
 #define SMAA_PRESET_HIGH
 #define SMAA_REPROJECTION 1
 
