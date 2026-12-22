@@ -53,7 +53,10 @@ namespace donut::render
 			std::shared_ptr<engine::CommonRenderPasses> commonPasses,
 			std::shared_ptr<engine::FramebufferFactory> framebufferFactory,
 			const engine::ICompositeView& compositeView,
-			bool debugEdges);
+			bool debugEdges,
+			int preset = 39);	// an FXAA 3.11 Quality preset (10-15, 20-29, 39), or 0 for FXAA Console (PC)
+
+		static bool IsValidPreset(int preset);
 
 		void Resolve(nvrhi::ICommandList* commandList,
 			const engine::ICompositeView& compositeView,

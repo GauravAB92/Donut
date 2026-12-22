@@ -9,6 +9,7 @@ using namespace donut::math;
 #include <donut/shaders/blit_cb.h>
 #include <nvrhi/utils.h>
 #include <assert.h>
+#include <string>
 
 using namespace donut::engine;
 using namespace donut::render;
@@ -25,7 +26,8 @@ FXAAPass::FXAAPass(nvrhi::IDevice* device,
 	std::shared_ptr<CommonRenderPasses> commonPasses, 
 	std::shared_ptr<FramebufferFactory> framebufferFactory,  
 	const ICompositeView& compositeView,
-	bool debugEdges)
+	bool debugEdges,
+	int preset)
 	: m_Device(device),
 	m_FramebufferFactory(framebufferFactory),
 	m_CommonPasses(commonPasses)
@@ -52,7 +54,9 @@ FXAAPass::FXAAPass(nvrhi::IDevice* device,
 	//Build shaders
 	std::vector<ShaderMacro> Macros;
 
+	assert(IsValidPreset(preset));
 	Macros.push_back(ShaderMacro("FXAA_DEBUG_EDGES", debugEdges ? "1" : "0"));
+	Macros.push_back(ShaderMacro("FXAA_PRESET", std::to_string(IsValidPreset(preset) ? preset : 39)));
 	m_VertexShader = shaderFactory->CreateAutoShader("donut/fxaa_rect_vs.hlsl", "main", DONUT_MAKE_PLATFORM_SHADER(g_fxaa_vs), nullptr, nvrhi::ShaderType::Vertex);
 	m_PixelShader = shaderFactory->CreateAutoShader("donut/passes/fxaa_ps.hlsl", "FXAA_PS", DONUT_MAKE_PLATFORM_SHADER(g_fxaa_ps), &Macros, nvrhi::ShaderType::Pixel);
 
@@ -81,6 +85,12 @@ FXAAPass::FXAAPass(nvrhi::IDevice* device,
 	nvrhi::FramebufferInfo framebufferInfo = m_FramebufferFactory->GetFramebufferInfo();
 
 	m_Pipeline = m_Device->createGraphicsPipeline(pipelineDesc, framebufferInfo);
+}
+
+bool FXAAPass::IsValidPreset(int preset)
+{
+	// The presets that FXAA 3.11 defines, and the Console version (0); DonutShaders.cfg compiles the same list
+	return preset == 0 || (preset >= 10 && preset <= 15) || (preset >= 20 && preset <= 29) || preset == 39;
 }
 
 void FXAAPass::Resolve(nvrhi::ICommandList* commandList, const engine::ICompositeView& compositeView, nvrhi::ITexture* unresolvedColor)
