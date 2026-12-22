@@ -55,7 +55,6 @@
 
 using namespace donut::math;
 #include <donut/shaders/forward_cb.h>
-#include <donut/app/DeviceManager.h>
 
 
 #include <donut/shaders/eraa_resolve_cb.h>

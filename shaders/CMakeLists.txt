@@ -111,4 +111,7 @@ donut_compile_shaders_all_platforms(
 	SOURCES ${donut_shaders}
 	BYPRODUCTS_NO_EXT ${byproducts}
     SHADERMAKE_OPTIONS ${shadermake_options}
+	# ShaderMake only permits SPV_EXT_descriptor_indexing and KHR extensions by default.
+	# The ERAA pass uses RasterizerOrderedTexture2D, which needs fragment shader interlock.
+	SHADERMAKE_OPTIONS_SPIRV "--spirvExt SPV_EXT_fragment_shader_interlock"
 )
