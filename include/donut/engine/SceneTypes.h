@@ -47,20 +47,6 @@ namespace donut::vfs
 namespace donut::engine
 {
 
-    inline uint32_t GetCanonicalIndex(uint32_t vertIdx,
-        const std::vector<dm::float3>& positions,
-        std::unordered_map<PositionKey, uint32_t, PositionKeyHash>& positionMap)
-    {
-        PositionKey key(positions[vertIdx]);
-        auto it = positionMap.find(key);
-        if (it == positionMap.end())
-        {
-            positionMap[key] = vertIdx;
-            return vertIdx;
-        }
-        return it->second;
-    }
-
 
     struct EdgeKey
     {
@@ -367,9 +353,6 @@ namespace donut::engine
         uint32_t numIndices = 0;
         uint32_t numVertices = 0;
         int globalGeometryIndex = 0;
-
-		std::vector<HalfEdge> halfEdges; // optional half-edge data for this geometry, used for adjacency information in meshlets and/or for mesh editing operations
-		std::vector<Face> faces; // optional face data for this geometry, used for adjacency information in meshlets and/or for mesh editing operations
 
         MeshGeometryPrimitiveType type = MeshGeometryPrimitiveType::Triangles;
 

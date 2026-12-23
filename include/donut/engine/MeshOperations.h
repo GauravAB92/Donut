@@ -2,7 +2,6 @@
 
 #include <unordered_map>
 
-#include <donut/engine/Scene.h>
 #include <donut/engine/SceneTypes.h>
 #include <donut/engine/HalfEdge.h>
 
