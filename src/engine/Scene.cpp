@@ -1065,6 +1065,7 @@ void Scene::CreateMeshBuffers(nvrhi::ICommandList* commandList)
                 const auto& range = buffers->getVertexBufferRange(VertexAttribute::Normal);
                 commandList->writeBuffer(buffers->vertexBuffer, buffers->normalData.data(), range.byteSize, range.byteOffset);
                 std::vector<uint32_t>().swap(buffers->normalData);
+                std::vector<uint32_t>().swap(buffers->firstIdenticalVertex);
             }
 
             if (!buffers->tangentData.empty())

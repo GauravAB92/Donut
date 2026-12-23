@@ -22,6 +22,8 @@
 
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
+#include <string_view>
+#include <unordered_map>
 
 #include <donut/engine/GltfImporter.h>
 #include <donut/engine/TextureCache.h>
@@ -1049,6 +1051,7 @@ bool GltfImporter::Load(
     buffers->indexData.resize(totalIndices);
     buffers->positionData.resize(totalVertices);
     buffers->normalData.resize(totalVertices);
+    buffers->firstIdenticalVertex.resize(totalVertices);
     buffers->tangentData.resize(totalVertices);
     buffers->texcoord1Data.resize(totalVertices);
     buffers->radiusData.resize(totalVertices);
@@ -1240,6 +1243,58 @@ bool GltfImporter::Load(
 
             if (positions)
             {
+                // firstIdenticalVertex: compare the file's bytes of the geometric and shading attributes that are loaded here
+                // (position, normal, tangent, the two UV sets). Skinning and morph targets, and attributes that are not
+                // loaded (vertex colours, further UV sets), do not make two vertices different.
+                std::vector<const cgltf_accessor*> vertexAccessors;
+                bool allReadable = true;
+                auto addAccessor = [&vertexAccessors, &allReadable, positions](const cgltf_accessor* accessor)
+                {
+                    if (!accessor)
+                        return;
+                    // An attribute that cannot be read here (sparse, or without a buffer view): nothing is known to be identical
+                    if (!accessor->buffer_view || accessor->is_sparse || accessor->count != positions->count)
+                        allReadable = false;
+                    else
+                        vertexAccessors.push_back(accessor);
+                };
+                addAccessor(positions);
+                addAccessor(normals);
+                addAccessor(tangents);
+                addAccessor(texcoords);
+                addAccessor(texcoords2);
+
+                uint32_t* firstIdenticalDst = buffers->firstIdenticalVertex.data() + totalVertices;
+                const size_t vertexCount = positions->count;
+                size_t keySize = 0;
+                for (const cgltf_accessor* accessor : vertexAccessors)
+                    keySize += cgltf_calc_size(accessor->type, accessor->component_type);
+                if (allReadable && keySize > 0)
+                {
+                    std::vector<uint8_t> keys(vertexCount * keySize);
+                    size_t keyOffset = 0;
+                    for (const cgltf_accessor* accessor : vertexAccessors)
+                    {
+                        const size_t elementSize = cgltf_calc_size(accessor->type, accessor->component_type);
+                        auto [attributeSrc, attributeStride] = cgltf_buffer_iterator(accessor, elementSize);
+                        for (size_t v_idx = 0; v_idx < vertexCount; v_idx++)
+                            memcpy(keys.data() + v_idx * keySize + keyOffset, attributeSrc + v_idx * attributeStride, elementSize);
+                        keyOffset += elementSize;
+                    }
+                    std::unordered_map<std::string_view, uint32_t> firstWithKey;
+                    firstWithKey.reserve(vertexCount);
+                    for (size_t v_idx = 0; v_idx < vertexCount; v_idx++)
+                    {
+                        const std::string_view key((const char*)keys.data() + v_idx * keySize, keySize);
+                        firstIdenticalDst[v_idx] = firstWithKey.emplace(key, uint32_t(v_idx)).first->second;
+                    }
+                }
+                else
+                {
+                    for (size_t v_idx = 0; v_idx < vertexCount; v_idx++)
+                        firstIdenticalDst[v_idx] = uint32_t(v_idx);
+                }
+
                 auto [positionSrc, positionStride] = cgltf_buffer_iterator(positions, sizeof(float) * 3);
                 float3* positionDst = buffers->positionData.data() + totalVertices;
 

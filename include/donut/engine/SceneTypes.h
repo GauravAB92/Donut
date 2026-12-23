@@ -332,6 +332,11 @@ namespace donut::engine
         std::vector<dm::float2> texcoord1Data;
         std::vector<dm::float2> texcoord2Data;
         std::vector<uint32_t> normalData;
+        // For each vertex, the first vertex of the same geometry (glTF primitive) that is identical to it in position,
+        // normal, tangent and both UV sets, byte for byte as in the file (normalData and tangentData have only 8 bits per
+        // axis); itself when there is none before it. Counted from the geometry's first vertex. Skinning, morph targets
+        // and attributes Donut does not load are not compared. Only until the mesh buffers are created.
+        std::vector<uint32_t> firstIdenticalVertex;
         std::vector<uint32_t> tangentData;
         std::vector<dm::vector<uint16_t, 4>> jointData;
         std::vector<dm::float4> weightData;
