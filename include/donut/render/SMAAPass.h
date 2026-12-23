@@ -78,7 +78,6 @@ namespace donut::render
 
 		nvrhi::DeviceHandle						m_Device;
 
-		bool m_FirstFrame = true;
 
 	public:
 		struct CreateParameters

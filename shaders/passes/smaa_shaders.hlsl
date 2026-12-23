@@ -139,7 +139,6 @@ float4 TemporalResolvePS(
     float2 texcoord : TEXCOORD0
 ) : SV_Target
 {
-    //return SMAASamplePoint(previousColor, texcoord);
     #if SMAA_REPROJECTION
     return SMAAResolvePS(texcoord, currentColor, previousColor, rw_motionVectors);
     #else

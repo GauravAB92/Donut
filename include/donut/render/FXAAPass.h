@@ -22,7 +22,6 @@ namespace donut::render
 	private:
 		std::shared_ptr<engine::CommonRenderPasses> m_CommonPasses;
 
-		nvrhi::TextureHandle					m_ColorBufferTexture;
 
 		nvrhi::BindingLayoutHandle				m_bindingLayout;
 
@@ -39,7 +38,6 @@ namespace donut::render
 
 		nvrhi::GraphicsPipelineHandle			m_Pipeline;
 
-		dm::float2 m_ResolvedColorSize;
 
 		nvrhi::DeviceHandle							m_Device;
 

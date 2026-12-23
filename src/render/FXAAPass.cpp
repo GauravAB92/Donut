@@ -125,13 +125,9 @@ void FXAAPass::Resolve(nvrhi::ICommandList* commandList, const engine::IComposit
 
 		assert(viewportState.viewports.size() == 1);
 
-		const nvrhi::Viewport& inputViewport = viewportState.viewports[0];
-		m_ResolvedColorSize.x = unresolvedColor->getDesc().width;
-		m_ResolvedColorSize.y = unresolvedColor->getDesc().height;
-
 		if (m_inverseScreenSize.x == 0.0 || m_inverseScreenSize.y == 0.0)
 		{
-			m_inverseScreenSize = float2(1.0f / m_ResolvedColorSize.x, 1.0 / m_ResolvedColorSize.y);
+			m_inverseScreenSize = float2(1.0f / float(unresolvedColor->getDesc().width), 1.0f / float(unresolvedColor->getDesc().height));
 		}
 
 		BlitConstants blitConstants;

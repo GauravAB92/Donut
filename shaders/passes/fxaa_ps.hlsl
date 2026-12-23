@@ -37,7 +37,6 @@ float4 FXAA_PS(
     FxaaTex fxaaTex;
     fxaaTex.smpl = linearSampler;
     fxaaTex.tex  = input_color;
-    //return float4(input_color.Sample(linearSampler, uv).aaa, 1);
     // FXAA Console inputs, with the reference defaults (Fxaa3_11.h): N = 0.5, sharpness 8, threshold 0.125, min 0.05
     const float2 rcp = fxaaConst.inverseScreenSize;
     const float4 consolePosPos = float4(uv - 0.5 * rcp, uv + 0.5 * rcp);   // upper left and lower right of the pixel
