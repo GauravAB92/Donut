@@ -1,4 +1,4 @@
-﻿/*
+/*
 * Copyright (c) 2014-2021, NVIDIA CORPORATION. All rights reserved.
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
@@ -30,20 +30,17 @@ using namespace donut::engine;
 using namespace donut::render;
 
 void donut::render::RenderView(
-    nvrhi::ICommandList* commandList,
-    const IView* view,
+    nvrhi::ICommandList* commandList, 
+    const IView* view, 
     const IView* viewPrev,
     nvrhi::IFramebuffer* framebuffer,
     IDrawStrategy& drawStrategy,
     IGeometryPass& pass,
     GeometryPassContext& passContext,
-    bool materialEvents,
-    bool singleTriangleMode
-    )
+    bool materialEvents)
 {
     pass.SetupView(passContext, commandList, view, viewPrev);
 
-	const DrawItem* lastItem = nullptr;
     const Material* lastMaterial = nullptr;
     const BufferGroup* lastBuffers = nullptr;
     nvrhi::RasterCullMode lastCullMode = nvrhi::RasterCullMode::Back;
@@ -61,28 +58,29 @@ void donut::render::RenderView(
     nvrhi::DrawArguments currentDraw;
     currentDraw.instanceCount = 0;
 
-    auto flushDraw = [commandList, materialEvents, &graphicsState, &currentDraw, &eventMaterial, &pass, &passContext](const DrawItem* item)
+    auto flushDraw = [commandList, materialEvents, &graphicsState, &currentDraw, &eventMaterial, &pass, &passContext](const Material* material)
     {
         if (currentDraw.instanceCount == 0)
             return;
 
-        if (materialEvents && item->material != eventMaterial)
+        if (materialEvents && material != eventMaterial)
         {
             if (eventMaterial)
                 commandList->endMarker();
 
-            if (item->material->name.empty())
+            if (material->name.empty())
             {
                 eventMaterial = nullptr;
             }
             else
             {
-                commandList->beginMarker(item->material->name.c_str());
-                eventMaterial = item->material;
+                commandList->beginMarker(material->name.c_str());
+                eventMaterial = material;
             }
         }
 
         pass.SetPushConstants(passContext, commandList, graphicsState, currentDraw);
+
         commandList->drawIndexed(currentDraw);
         currentDraw.instanceCount = 0;
     };
@@ -96,14 +94,15 @@ void donut::render::RenderView(
         bool newBuffers = item->buffers != lastBuffers;
         bool newMaterial = item->material != lastMaterial || item->cullMode != lastCullMode;
 
-        if (!singleTriangleMode || newBuffers || newMaterial)
+        if (newBuffers || newMaterial)
         {
-            flushDraw(item);
+            flushDraw(lastMaterial);
         }
 
         if (newBuffers)
         {
             pass.SetupInputBuffers(passContext, item->buffers, graphicsState);
+
             lastBuffers = item->buffers;
             stateValid = false;
         }
@@ -111,7 +110,7 @@ void donut::render::RenderView(
         if (newMaterial)
         {
             drawMaterial = pass.SetupMaterial(passContext, item->material, item->cullMode, graphicsState);
-			lastItem     = item;
+
             lastMaterial = item->material;
             lastCullMode = item->cullMode;
             stateValid = false;
@@ -125,50 +124,23 @@ void donut::render::RenderView(
                 stateValid = true;
             }
 
-            if (singleTriangleMode)
-            {
-                
-                uint32_t baseIndex = (item->mesh->indexOffset + item->geometry->indexOffsetInMesh) * 2;
-                uint32_t baseVertex = item->mesh->vertexOffset + item->geometry->vertexOffsetInMesh;
+            nvrhi::DrawArguments args;
+            args.vertexCount = item->geometry->numIndices;
+            args.instanceCount = 1;
+            args.startVertexLocation = item->mesh->vertexOffset + item->geometry->vertexOffsetInMesh;
+            args.startIndexLocation = item->mesh->indexOffset + item->geometry->indexOffsetInMesh;
+            args.startInstanceLocation = item->instance->GetInstanceIndex();
 
-                for (uint32_t tri = 0; tri < item->geometry->numIndices * 2; tri += 6)
-                {
-                    nvrhi::DrawArguments args;
-                    args.vertexCount = 6;
-                    args.instanceCount = 1;
-                    args.startIndexLocation = baseIndex + tri;
-                    args.startVertexLocation = baseVertex;
-                    args.startInstanceLocation = item->instance->GetInstanceIndex();
+            // Every item is a draw call of its own. Upstream Donut merges consecutive instances of one geometry into
+            // one instanced call here. This fork has not done so since its single-triangle mode, now removed, was
+            // added, and it is kept that way: merging changes the draw calls of every pass, and so the frame times.
+            flushDraw(item->material);
 
-                    pass.SetPushConstants(passContext, commandList, graphicsState, args);
-                    commandList->drawIndexed(args);
-                }
-            }
-            else
-            {
-                nvrhi::DrawArguments args;
-                args.vertexCount = item->geometry->numIndices;
-                args.instanceCount = 1;
-                args.startVertexLocation = item->mesh->vertexOffset + item->geometry->vertexOffsetInMesh;
-                args.startIndexLocation = item->mesh->indexOffset + item->geometry->indexOffsetInMesh;
-                args.startInstanceLocation = item->instance->GetInstanceIndex();
-
-                if (currentDraw.instanceCount > 0 &&
-                    currentDraw.startIndexLocation == args.startIndexLocation &&
-                    currentDraw.startInstanceLocation + currentDraw.instanceCount == args.startInstanceLocation)
-                {
-                    currentDraw.instanceCount += 1;
-                }
-                else
-                {
-                    flushDraw(item);
-                    currentDraw = args;
-                }
-            }
+            currentDraw = args;
         }
     }
 
-    flushDraw(lastItem);
+    flushDraw(lastMaterial);
 
     if (materialEvents && eventMaterial)
         commandList->endMarker();
@@ -184,8 +156,7 @@ void donut::render::RenderCompositeView(
     IGeometryPass& pass,
     GeometryPassContext& passContext,
     const char* passEvent, 
-    bool materialEvents,
-    bool singleTriangleMode)
+    bool materialEvents)
 {
     if (passEvent)
         commandList->beginMarker(passEvent);
@@ -209,91 +180,9 @@ void donut::render::RenderCompositeView(
 
         nvrhi::IFramebuffer* framebuffer = framebufferFactory.GetFramebuffer(*view);
 
-        RenderView(commandList, view, viewPrev, framebuffer, drawStrategy, pass, passContext, materialEvents, singleTriangleMode);
+        RenderView(commandList, view, viewPrev, framebuffer, drawStrategy, pass, passContext, materialEvents);
     }
 
     if (passEvent)
         commandList->endMarker();
-}
-
-void donut::render::RenderViewPerTriangle(
-    nvrhi::ICommandList* commandList,
-    const IView* view,
-    FramebufferFactory& framebufferFactory,
-    const std::shared_ptr<SceneGraphNode>& rootNode,
-    IDrawStrategy& drawStrategy,
-    IGeometryPass& pass,
-    GeometryPassContext& passContext,
-    nvrhi::ITexture* depthRead,
-    nvrhi::ITexture* depthWrite,
-    nvrhi::ITexture* extentRead,
-    nvrhi::ITexture* extentWrite,
-    nvrhi::ITexture* offsetsRead,
-    nvrhi::ITexture* offsetsWrite,
-    nvrhi::ITexture* rangeRead,
-    nvrhi::ITexture* rangeWrite,
-
-    bool useGSAdjacency)
-{
-
-    drawStrategy.PrepareForView(rootNode, *view);
-    pass.SetupView(passContext, commandList, view, nullptr);
-    nvrhi::IFramebuffer* framebuffer = framebufferFactory.GetFramebuffer(*view);
-
-    const Material* lastMaterial = nullptr;
-    const BufferGroup* lastBuffers = nullptr;
-    nvrhi::RasterCullMode lastCullMode = nvrhi::RasterCullMode::Back;
-	const DrawItem* lastItem = nullptr;
-
-    nvrhi::GraphicsState state;
-    state.framebuffer = framebuffer;
-    state.viewport = view->GetViewportState();
-
-    const uint32_t faceStride = useGSAdjacency ? 6 : 3;
-    const uint32_t indexScale = useGSAdjacency ? 2 : 1;
-
-	std::vector<const DrawItem*> drawItems;
-
-
-    while (const DrawItem* item = drawStrategy.GetNextItem())
-    {
-        if (!item->material) continue;
-
-        if (item->buffers != lastBuffers)
-        {
-            pass.SetupInputBuffers(passContext, item->buffers, state);
-            lastBuffers = item->buffers;
-        }
-
-        if (item->material != lastMaterial || item->cullMode != lastCullMode)
-        {
-            if (!pass.SetupMaterial(passContext, item->material, item->cullMode, state))
-                continue;
-            lastMaterial = item->material;
-            lastCullMode = item->cullMode;
-            lastItem     = item;
-        }
-
-        uint32_t baseIndex = (item->mesh->indexOffset + item->geometry->indexOffsetInMesh) * indexScale;
-        uint32_t baseVertex = item->mesh->vertexOffset + item->geometry->vertexOffsetInMesh;
-
-        for (uint32_t tri = 0; tri < item->geometry->numIndices * indexScale; tri += faceStride)
-        {
-            commandList->setGraphicsState(state);
-
-            nvrhi::DrawArguments args;
-            args.vertexCount = faceStride;
-            args.instanceCount = 1;
-            args.startIndexLocation = baseIndex + tri;
-            args.startVertexLocation = baseVertex;
-            args.startInstanceLocation = item->instance->GetInstanceIndex();
-            pass.SetPushConstants(passContext, commandList, state, args);
-            commandList->drawIndexed(args);
-
-            commandList->copyTexture(depthRead, nvrhi::TextureSlice(), depthWrite, nvrhi::TextureSlice());
-            commandList->copyTexture(extentRead, nvrhi::TextureSlice(), extentWrite, nvrhi::TextureSlice());
-			commandList->copyTexture(offsetsRead, nvrhi::TextureSlice(), offsetsWrite, nvrhi::TextureSlice());
-            commandList->copyTexture(rangeRead, nvrhi::TextureSlice(), rangeWrite, nvrhi::TextureSlice());
-        }
-    }
 }
