@@ -395,6 +395,13 @@ void donut::render::SMAAPass::Resolve(nvrhi::ICommandList* commandList, const en
 
 }
 
+nvrhi::ITexture* SMAAPass::GetOutput(bool temporal) const
+{
+	if (!temporal)
+		return m_BlendTex;
+	return (m_FrameIndex == 0) ? m_ResolveTex2 : m_ResolveTex1;
+}
+
 void SMAAPass::AdvanceFrame()
 {
 	m_FrameIndex = (m_FrameIndex + 1) % 2;

@@ -119,9 +119,14 @@ namespace donut::render
 		);
 
 
+		// The texture the last Resolve wrote the anti-aliased image to: blendTex, or with 'temporal' one of resolveTex1 and
+		// resolveTex2, which take turns
+		nvrhi::ITexture* GetOutput(bool temporal) const;
+
 		void AdvanceFrame();
 		dm::float2 GetCurrentPixelOffset(bool spatial = false);
 
+	private:
 		int m_FrameIndex = 0;
 
 
