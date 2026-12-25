@@ -67,6 +67,100 @@ float3 GetIncidentVector(float4 directionOrPosition, float3 surfacePos)
         return directionOrPosition.xyz;
 }
 
+// ---- Shadow cascades with PCSS, see shadows.hlsli ----
+
+// A filter of this radius, in world units, starts in the first cascade whose texels are large enough for it
+uint GetFirstShadowCascade(LightConstants light, uint cascadeCount, float radius, float maxTexels)
+{
+    uint first = 0;
+    while (first + 1 < cascadeCount && radius > maxTexels * GetShadowTexelSize(g_ForwardLight.shadows[light.shadowCascades[first]]))
+        first++;
+    return first;
+}
+
+// The cascades in the order to read them: from 'first' to the coarsest, each one for the places that those before it
+// do not cover, then the finer ones, for the places that only they cover
+ShadowConstants GetShadowCascade(LightConstants light, uint cascadeCount, uint first, uint index)
+{
+    uint cascade = index < cascadeCount - first ? first + index : cascadeCount - 1 - index;
+    return g_ForwardLight.shadows[light.shadowCascades[cascade]];
+}
+
+float2 EvaluateShadowCascadesDisk(LightConstants light, uint cascadeCount, uint first, float3 worldPos, float3 surfaceNormal, float filterRadius)
+{
+    float2 shadow = 0;
+
+    [loop]
+    for (uint index = 0; index < cascadeCount; index++)
+    {
+        ShadowConstants shadowParams = GetShadowCascade(light, cascadeCount, first, index);
+        ShadowReceiver receiver = GetShadowReceiver(shadowParams, worldPos, surfaceNormal);
+
+        if (receiver.fade > 0)
+        {
+            float2 cascadeShadow = EvaluateShadowDisk(t_ShadowMapArray, s_ShadowSampler, shadowParams, receiver, filterRadius, c_ShadowMaxFilterTexels);
+
+            shadow = saturate(shadow + cascadeShadow * (1.0001 - shadow.y));
+
+            if (shadow.y == 1)
+                break;
+        }
+    }
+
+    return shadow;
+}
+
+// Returns what the loop over the cascades with EvaluateShadowGather16 does
+float2 EvaluateShadowCascadesPCSS(LightConstants light, float3 worldPos, float3 surfaceNormal, float tanLightRadius)
+{
+    uint cascadeCount = 0;
+    while (cascadeCount < 4 && light.shadowCascades[cascadeCount] >= 0)
+        cascadeCount++;
+
+    if (cascadeCount == 0)
+        return 0;
+
+    // Step 1: what shadows this place, and from how far
+    float searchRadius = tanLightRadius * c_ShadowMaxBlockerDistance;
+    uint first = GetFirstShadowCascade(light, cascadeCount, searchRadius, c_ShadowMaxSearchTexels);
+    float2 blockers = 0;
+    float coverage = 0;
+
+    [loop]
+    for (uint index = 0; index < cascadeCount; index++)
+    {
+        ShadowConstants shadowParams = GetShadowCascade(light, cascadeCount, first, index);
+        ShadowReceiver receiver = GetShadowReceiver(shadowParams, worldPos, surfaceNormal);
+
+        if (receiver.fade > 0)
+        {
+            float weight = receiver.fade * (1.0001 - coverage);
+            blockers += weight * FindShadowBlockers(t_ShadowMapArray, s_ShadowSampler, shadowParams, receiver, searchRadius, c_ShadowMaxSearchTexels);
+            coverage = saturate(coverage + weight);
+
+            if (coverage == 1)
+                break;
+        }
+    }
+
+    // Steps 2 and 3
+    float filterRadius = GetShadowPenumbraRadius(blockers, tanLightRadius);
+    first = GetFirstShadowCascade(light, cascadeCount, filterRadius, c_ShadowMaxFilterTexels);
+    float2 shadow = EvaluateShadowCascadesDisk(light, cascadeCount, first, worldPos, surfaceNormal, filterRadius);
+
+    // Fade to the next cascade as the radius comes to the largest that this one takes: a switch would show as an edge
+    if (first + 1 < cascadeCount)
+    {
+        float largestRadius = c_ShadowMaxFilterTexels * GetShadowTexelSize(g_ForwardLight.shadows[light.shadowCascades[first]]);
+        float next = smoothstep(0.5 * largestRadius, largestRadius, filterRadius);
+
+        if (next > 0)
+            shadow = lerp(shadow, EvaluateShadowCascadesDisk(light, cascadeCount, first + 1, worldPos, surfaceNormal, filterRadius), next);
+    }
+
+    return shadow;
+}
+
 void main(
     in float4 i_position : SV_Position,
     in SceneVertex i_vtx,
@@ -81,6 +175,11 @@ void main(
 
     MaterialSample surfaceMaterial = EvaluateSceneMaterial(i_vtx.normal, i_vtx.tangent, g_Material, textures);
     float3 surfaceWorldPos = i_vtx.pos;
+
+    // The plane of the triangle, for PCSS. Taken here, while no pixel of the quad is discarded.
+    float3 surfacePlaneNormal = cross(ddx(surfaceWorldPos), ddy(surfaceWorldPos));
+    float surfacePlaneNormalLength = length(surfacePlaneNormal);
+    surfacePlaneNormal = surfacePlaneNormalLength > 0 ? surfacePlaneNormal / surfacePlaneNormalLength : 0;
 
     if (!i_isFrontFace)
         surfaceMaterial.shadingNormal = -surfaceMaterial.shadingNormal;
@@ -99,20 +198,31 @@ void main(
     {
         LightConstants light = g_ForwardLight.lights[nLight];
 
+        // PCSS is for directional lights. One without a size has no penumbra: it keeps the fixed-size filter.
+        bool usePCSS = g_ForwardLight.usePCSS != 0 && light.lightType == LightType_Directional && light.angularSizeOrInvRange > 0;
+        float tanLightRadius = usePCSS ? tan(0.5 * light.angularSizeOrInvRange) : 0;
+
         float2 shadow = 0;
-        for (int cascade = 0; cascade < 4; cascade++)
+        if (usePCSS)
         {
-            if (light.shadowCascades[cascade] >= 0)
+            shadow = EvaluateShadowCascadesPCSS(light, surfaceWorldPos, surfacePlaneNormal, tanLightRadius);
+        }
+        else
+        {
+            for (int cascade = 0; cascade < 4; cascade++)
             {
-                float2 cascadeShadow = EvaluateShadowGather16(t_ShadowMapArray, s_ShadowSampler, g_ForwardLight.shadows[light.shadowCascades[cascade]], surfaceWorldPos, g_ForwardLight.shadowMapTextureSize);
+                if (light.shadowCascades[cascade] >= 0)
+                {
+                    float2 cascadeShadow = EvaluateShadowGather16(t_ShadowMapArray, s_ShadowSampler, g_ForwardLight.shadows[light.shadowCascades[cascade]], surfaceWorldPos, g_ForwardLight.shadowMapTextureSize);
 
-                shadow = saturate(shadow + cascadeShadow * (1.0001 - shadow.y));
+                    shadow = saturate(shadow + cascadeShadow * (1.0001 - shadow.y));
 
-                if (shadow.y == 1)
+                    if (shadow.y == 1)
+                        break;
+                }
+                else
                     break;
             }
-            else
-                break;
         }
 
         shadow.x += (1 - shadow.y) * light.outOfBoundsShadow;
@@ -123,7 +233,11 @@ void main(
         {
             if (light.perObjectShadows[object] >= 0)
             {
-                float2 thisObjectShadow = EvaluateShadowGather16(t_ShadowMapArray, s_ShadowSampler, g_ForwardLight.shadows[light.perObjectShadows[object]], surfaceWorldPos, g_ForwardLight.shadowMapTextureSize);
+                float2 thisObjectShadow;
+                if (usePCSS)
+                    thisObjectShadow = EvaluateShadowPCSS(t_ShadowMapArray, s_ShadowSampler, g_ForwardLight.shadows[light.perObjectShadows[object]], surfaceWorldPos, surfacePlaneNormal, tanLightRadius);
+                else
+                    thisObjectShadow = EvaluateShadowGather16(t_ShadowMapArray, s_ShadowSampler, g_ForwardLight.shadows[light.perObjectShadows[object]], surfaceWorldPos, g_ForwardLight.shadowMapTextureSize);
 
                 objectShadow *= saturate(thisObjectShadow.x + (1 - thisObjectShadow.y));
             }

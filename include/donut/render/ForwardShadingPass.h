@@ -122,6 +122,12 @@ namespace donut::render
             // Using Buffer SRVs is often faster.
             bool useInputAssembler = false;
             uint32_t numConstantBufferVersions = 16;
+
+            // Filters the shadows of directional lights with PCSS (percentage-closer soft shadows) in place of the
+            // fixed-size filter: the penumbra widens with the distance to what casts the shadow, by the angular
+            // size of the light. A light with an angular size of 0 keeps the fixed-size filter.
+            // Takes more shadow map samples. SetPCSSEnabled() changes it later.
+            bool usePCSS = false;
         };
 
 
@@ -143,6 +149,7 @@ namespace donut::render
         bool m_TrackLiveness = true;
         bool m_IsDX11 = false;
         bool m_UseInputAssembler = false;
+        bool m_UsePCSS = false;
         std::mutex m_Mutex;
 
         std::unordered_map<ForwardShadingPassPipelineKey, nvrhi::GraphicsPipelineHandle> m_Pipelines;
@@ -176,7 +183,11 @@ namespace donut::render
             const CreateParameters& params);
 
         void ResetBindingCache();
-        
+
+        // See CreateParameters::usePCSS. Takes effect with the next PrepareLights().
+        void SetPCSSEnabled(bool enabled) { m_UsePCSS = enabled; }
+        [[nodiscard]] bool IsPCSSEnabled() const { return m_UsePCSS; }
+
         virtual void PrepareLights(
             Context& context,
             nvrhi::ICommandList* commandList,

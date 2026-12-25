@@ -72,6 +72,7 @@ ForwardShadingPass::ForwardShadingPass(
 void ForwardShadingPass::Init(ShaderFactory& shaderFactory, const CreateParameters& params)
 {
     m_UseInputAssembler = params.useInputAssembler;
+    m_UsePCSS = params.usePCSS;
 
     m_SupportedViewTypes = ViewType::PLANAR;
     if (params.singlePassCubemap)
@@ -407,6 +408,7 @@ void ForwardShadingPass::PrepareLights(
 
     constants.shadowMapTextureSize = float2(shadowMapTextureSize);
     constants.shadowMapTextureSizeInv = 1.f / constants.shadowMapTextureSize;
+    constants.usePCSS = m_UsePCSS ? 1 : 0;
 
     int numShadows = 0;
 
