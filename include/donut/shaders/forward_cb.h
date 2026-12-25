@@ -72,8 +72,7 @@ struct ForwardShadingLightConstants
     float4      ambientColorTop;
     float4      ambientColorBottom;
 
-    uint        usePCSS;    // not 0: the shadows of directional lights are filtered with PCSS, see shadows.hlsli
-    uint        padding;
+    uint2       padding;
     uint        numLights;
     uint        numLightProbes;
 

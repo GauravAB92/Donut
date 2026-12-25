@@ -48,6 +48,7 @@ namespace donut::render
         nvrhi::RasterCullMode cullMode = nvrhi::RasterCullMode::Back;
         bool frontCounterClockwise = false;
         bool reverseDepth = false;
+        bool usePCSS = false;
         nvrhi::VariableRateShadingState shadingRateState{};
 
         bool operator==(const ForwardShadingPassPipelineKey& other) const
@@ -56,6 +57,7 @@ namespace donut::render
                     cullMode == other.cullMode &&
                     frontCounterClockwise == other.frontCounterClockwise &&
                     reverseDepth == other.reverseDepth &&
+                    usePCSS == other.usePCSS &&
                     shadingRateState == other.shadingRateState;
         }
 
@@ -87,6 +89,7 @@ namespace std
             nvrhi::hash_combine(hash, key.cullMode);
             nvrhi::hash_combine(hash, key.frontCounterClockwise);
             nvrhi::hash_combine(hash, key.reverseDepth);
+            nvrhi::hash_combine(hash, key.usePCSS);
             nvrhi::hash_combine(hash, key.shadingRateState);
             return hash;
         }
@@ -127,6 +130,8 @@ namespace donut::render
             // fixed-size filter: the penumbra widens with the distance to what casts the shadow, by the angular
             // size of the light. A light with an angular size of 0 keeps the fixed-size filter.
             // Takes more shadow map samples. SetPCSSEnabled() changes it later.
+            // PCSS is a permutation of the pixel shader: while it is off, the pass draws with a shader that has no
+            // PCSS code, and so costs what it did without the option.
             bool usePCSS = false;
         };
 
@@ -137,6 +142,8 @@ namespace donut::render
         nvrhi::ShaderHandle m_VertexShader;
         nvrhi::ShaderHandle m_PixelShader;
         nvrhi::ShaderHandle m_PixelShaderTransmissive;
+        nvrhi::ShaderHandle m_PixelShaderPCSS;                  // the same two, with PCSS
+        nvrhi::ShaderHandle m_PixelShaderTransmissivePCSS;
         nvrhi::ShaderHandle m_GeometryShader;
         nvrhi::SamplerHandle m_ShadowSampler;
         nvrhi::BindingLayoutHandle m_ViewBindingLayout;
@@ -161,7 +168,7 @@ namespace donut::render
         
         virtual nvrhi::ShaderHandle CreateVertexShader(engine::ShaderFactory& shaderFactory, const CreateParameters& params);
         virtual nvrhi::ShaderHandle CreateGeometryShader(engine::ShaderFactory& shaderFactory, const CreateParameters& params);
-        virtual nvrhi::ShaderHandle CreatePixelShader(engine::ShaderFactory& shaderFactory, const CreateParameters& params, bool transmissiveMaterial);
+        virtual nvrhi::ShaderHandle CreatePixelShader(engine::ShaderFactory& shaderFactory, const CreateParameters& params, bool transmissiveMaterial, bool usePCSS);
         virtual nvrhi::InputLayoutHandle CreateInputLayout(nvrhi::IShader* vertexShader, const CreateParameters& params);
         virtual nvrhi::BindingLayoutHandle CreateViewBindingLayout();
         virtual nvrhi::BindingSetHandle CreateViewBindingSet();

@@ -68,6 +68,12 @@ float3 GetIncidentVector(float4 directionOrPosition, float3 surfacePos)
 }
 
 // ---- Shadow cascades with PCSS, see shadows.hlsli ----
+//
+// PCSS is a permutation of this shader. With PCSS 0 the shader has none of this code, and every light keeps the
+// fixed-size filter. With both filters in one shader and a constant to choose between them, the shader was slower
+// with PCSS off: 5 % of the frame time in large scenes (RTX 4090).
+
+#if PCSS
 
 // A filter of this radius, in world units, starts in the first cascade whose texels are large enough for it
 uint GetFirstShadowCascade(LightConstants light, uint cascadeCount, float radius, float maxTexels)
@@ -161,6 +167,8 @@ float2 EvaluateShadowCascadesPCSS(LightConstants light, float3 worldPos, float3 
     return shadow;
 }
 
+#endif // PCSS
+
 void main(
     in float4 i_position : SV_Position,
     in SceneVertex i_vtx,
@@ -176,10 +184,12 @@ void main(
     MaterialSample surfaceMaterial = EvaluateSceneMaterial(i_vtx.normal, i_vtx.tangent, g_Material, textures);
     float3 surfaceWorldPos = i_vtx.pos;
 
+#if PCSS
     // The plane of the triangle, for PCSS. Taken here, while no pixel of the quad is discarded.
     float3 surfacePlaneNormal = cross(ddx(surfaceWorldPos), ddy(surfaceWorldPos));
     float surfacePlaneNormalLength = length(surfacePlaneNormal);
     surfacePlaneNormal = surfacePlaneNormalLength > 0 ? surfacePlaneNormal / surfacePlaneNormalLength : 0;
+#endif
 
     if (!i_isFrontFace)
         surfaceMaterial.shadingNormal = -surfaceMaterial.shadingNormal;
@@ -198,16 +208,20 @@ void main(
     {
         LightConstants light = g_ForwardLight.lights[nLight];
 
+#if PCSS
         // PCSS is for directional lights. One without a size has no penumbra: it keeps the fixed-size filter.
-        bool usePCSS = g_ForwardLight.usePCSS != 0 && light.lightType == LightType_Directional && light.angularSizeOrInvRange > 0;
+        bool usePCSS = light.lightType == LightType_Directional && light.angularSizeOrInvRange > 0;
         float tanLightRadius = usePCSS ? tan(0.5 * light.angularSizeOrInvRange) : 0;
+#endif
 
         float2 shadow = 0;
+#if PCSS
         if (usePCSS)
         {
             shadow = EvaluateShadowCascadesPCSS(light, surfaceWorldPos, surfacePlaneNormal, tanLightRadius);
         }
         else
+#endif
         {
             for (int cascade = 0; cascade < 4; cascade++)
             {
@@ -234,9 +248,11 @@ void main(
             if (light.perObjectShadows[object] >= 0)
             {
                 float2 thisObjectShadow;
+#if PCSS
                 if (usePCSS)
                     thisObjectShadow = EvaluateShadowPCSS(t_ShadowMapArray, s_ShadowSampler, g_ForwardLight.shadows[light.perObjectShadows[object]], surfaceWorldPos, surfacePlaneNormal, tanLightRadius);
                 else
+#endif
                     thisObjectShadow = EvaluateShadowGather16(t_ShadowMapArray, s_ShadowSampler, g_ForwardLight.shadows[light.perObjectShadows[object]], surfaceWorldPos, g_ForwardLight.shadowMapTextureSize);
 
                 objectShadow *= saturate(thisObjectShadow.x + (1 - thisObjectShadow.y));

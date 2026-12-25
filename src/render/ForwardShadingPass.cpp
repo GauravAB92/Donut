@@ -81,8 +81,10 @@ void ForwardShadingPass::Init(ShaderFactory& shaderFactory, const CreateParamete
     m_VertexShader = CreateVertexShader(shaderFactory, params);
     m_InputLayout = CreateInputLayout(m_VertexShader, params);
     m_GeometryShader = CreateGeometryShader(shaderFactory, params);
-    m_PixelShader = CreatePixelShader(shaderFactory, params, false);
-    m_PixelShaderTransmissive = CreatePixelShader(shaderFactory, params, true);
+    m_PixelShader = CreatePixelShader(shaderFactory, params, false, false);
+    m_PixelShaderTransmissive = CreatePixelShader(shaderFactory, params, true, false);
+    m_PixelShaderPCSS = CreatePixelShader(shaderFactory, params, false, true);
+    m_PixelShaderTransmissivePCSS = CreatePixelShader(shaderFactory, params, true, true);
 
     if (params.materialBindings)
         m_MaterialBindings = params.materialBindings;
@@ -144,10 +146,11 @@ nvrhi::ShaderHandle ForwardShadingPass::CreateGeometryShader(ShaderFactory& shad
     return nullptr;
 }
 
-nvrhi::ShaderHandle ForwardShadingPass::CreatePixelShader(ShaderFactory& shaderFactory, const CreateParameters& params, bool transmissiveMaterial)
+nvrhi::ShaderHandle ForwardShadingPass::CreatePixelShader(ShaderFactory& shaderFactory, const CreateParameters& params, bool transmissiveMaterial, bool usePCSS)
 {
     std::vector<ShaderMacro> Macros;
     Macros.push_back(ShaderMacro("TRANSMISSIVE_MATERIAL", transmissiveMaterial ? "1" : "0"));
+    Macros.push_back(ShaderMacro("PCSS", usePCSS ? "1" : "0"));
 
     return shaderFactory.CreateAutoShader("donut/passes/forward_ps.hlsl", "main", DONUT_MAKE_PLATFORM_SHADER(g_forward_ps), &Macros, nvrhi::ShaderType::Pixel);
 }
@@ -259,19 +262,22 @@ nvrhi::GraphicsPipelineHandle ForwardShadingPass::CreateGraphicsPipeline(Forward
             ? nvrhi::ComparisonFunc::GreaterOrEqual
             : nvrhi::ComparisonFunc::LessOrEqual);
     
+    nvrhi::ShaderHandle const& pixelShader = key.usePCSS ? m_PixelShaderPCSS : m_PixelShader;
+    nvrhi::ShaderHandle const& pixelShaderTransmissive = key.usePCSS ? m_PixelShaderTransmissivePCSS : m_PixelShaderTransmissive;
+
     switch (key.domain)
     {
     case MaterialDomain::Opaque:
-        pipelineDesc.PS = m_PixelShader;
+        pipelineDesc.PS = pixelShader;
         break;
 
     case MaterialDomain::AlphaTested:
-        pipelineDesc.PS = m_PixelShader;
+        pipelineDesc.PS = pixelShader;
         pipelineDesc.renderState.blendState.alphaToCoverageEnable = framebufferUsesMSAA;
         break;
 
     case MaterialDomain::AlphaBlended: {
-        pipelineDesc.PS = m_PixelShader;
+        pipelineDesc.PS = pixelShader;
         pipelineDesc.renderState.blendState.targets[0]
             .enableBlend()
             .setSrcBlend(nvrhi::BlendFactor::SrcAlpha)
@@ -286,7 +292,7 @@ nvrhi::GraphicsPipelineHandle ForwardShadingPass::CreateGraphicsPipeline(Forward
     case MaterialDomain::Transmissive:
     case MaterialDomain::TransmissiveAlphaTested:
     case MaterialDomain::TransmissiveAlphaBlended: {
-        pipelineDesc.PS = m_PixelShaderTransmissive;
+        pipelineDesc.PS = pixelShaderTransmissive;
         pipelineDesc.renderState.blendState.targets[0]
             .enableBlend()
             .setSrcBlend(nvrhi::BlendFactor::One)
@@ -353,6 +359,9 @@ void ForwardShadingPass::PrepareLights(
     dm::float3 ambientColorBottom,
     const std::vector<std::shared_ptr<LightProbe>>& lightProbes)
 {
+    // What is drawn with this context uses the pixel shaders with or without PCSS, see SetPCSSEnabled()
+    context.keyTemplate.usePCSS = m_UsePCSS;
+
     nvrhi::ITexture* shadowMapTexture = nullptr;
     int2 shadowMapTextureSize = 0;
     for (const auto& light : lights)
@@ -408,7 +417,6 @@ void ForwardShadingPass::PrepareLights(
 
     constants.shadowMapTextureSize = float2(shadowMapTextureSize);
     constants.shadowMapTextureSizeInv = 1.f / constants.shadowMapTextureSize;
-    constants.usePCSS = m_UsePCSS ? 1 : 0;
 
     int numShadows = 0;
 
