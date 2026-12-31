@@ -124,6 +124,9 @@ namespace donut::render
             const engine::ICompositeView& compositeViewOutput);
 
         void AdvanceFrame();
+        // The jitter sequence starts over, as after the pass was made: for a run of frames that must not depend on how
+        // many frames were drawn before it
+        void ResetFrameIndex() { m_FrameIndex = 0; }
         void SetJitter(TemporalAntiAliasingJitter jitter);
         dm::float2 GetCurrentPixelOffset();
     };
