@@ -49,9 +49,10 @@ struct ToneMappingConstants
     float2 colorLUTTextureSize;
     float2 colorLUTTextureSizeInv;
 
-    uint filmicCurve;
+    uint toneOperator;      // TONEMAP_... of tonemap_curves.h
     float sourceScale;      // only with SOURCE_SAMPLES > 1
-    uint2 padding;
+    uint toneCurveEdited;   // the operator reads its tone curve from the table t_ToneCurve
+    uint padding;
 };
 
 #endif // DEPTH_CB_H

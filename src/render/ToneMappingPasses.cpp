@@ -121,6 +121,15 @@ ToneMappingPass::ToneMappingPass(
         m_ExposureBuffer = device->createBuffer(storageBufferDesc);
     }
 
+    nvrhi::BufferDesc toneCurveDesc;
+    toneCurveDesc.byteSize = sizeof(ToneCurveTable);
+    toneCurveDesc.format = nvrhi::Format::R32_FLOAT;
+    toneCurveDesc.canHaveTypedViews = true;
+    toneCurveDesc.debugName = "ToneCurveTable";
+    toneCurveDesc.initialState = nvrhi::ResourceStates::ShaderResource;
+    toneCurveDesc.keepInitialState = true;
+    m_ToneCurveBuffer = device->createBuffer(toneCurveDesc);
+
     m_ColorLUT = commonPasses->m_BlackTexture;
 
     if (params.colorLUT)
@@ -191,6 +200,7 @@ ToneMappingPass::ToneMappingPass(
         };
         if (m_MultisampledSource)
             layoutDesc.bindings.push_back(nvrhi::BindingLayoutItem::Texture_SRV(3));
+        layoutDesc.bindings.push_back(nvrhi::BindingLayoutItem::TypedBuffer_SRV(4));
         m_RenderBindingLayout = device->createBindingLayout(layoutDesc);
 
         nvrhi::GraphicsPipelineDesc pipelineDesc;
@@ -219,6 +229,13 @@ void ToneMappingPass::Render(
 {
     assert(!m_MultisampledSource || addedLight);
 
+    // An edited tone curve goes to the buffer once, when it is first seen
+    if (params.toneCurve && params.toneCurve != m_ToneCurveInBuffer)
+    {
+        commandList->writeBuffer(m_ToneCurveBuffer, params.toneCurve->data(), sizeof(ToneCurveTable));
+        m_ToneCurveInBuffer = params.toneCurve;
+    }
+
     nvrhi::BindingSetHandle& bindingSet = m_RenderBindingSets[sourceTexture];
     if (!bindingSet)
     {
@@ -232,6 +249,7 @@ void ToneMappingPass::Render(
         };
         if (m_MultisampledSource)
             bindingSetDesc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(3, addedLight));
+        bindingSetDesc.bindings.push_back(nvrhi::BindingSetItem::TypedBuffer_SRV(4, m_ToneCurveBuffer));
         bindingSet = m_Device->createBindingSet(bindingSetDesc, m_RenderBindingLayout);
     }
 
@@ -249,7 +267,8 @@ void ToneMappingPass::Render(
 
         ToneMappingConstants toneMappingConstants = {};
         toneMappingConstants.exposureScale = GetExposure(params) * FIXED_ADAPTED_LUMINANCE;
-        toneMappingConstants.filmicCurve = params.filmicCurve;
+        toneMappingConstants.toneOperator = uint(params.toneOperator);
+        toneMappingConstants.toneCurveEdited = params.toneCurve ? 1 : 0;
         toneMappingConstants.sourceScale = sourceScale;
         toneMappingConstants.whitePointInvSquared = 1.f / powf(params.whitePoint, 2.f);
         toneMappingConstants.minAdaptedLuminance = params.minAdaptedLuminance;
@@ -284,8 +303,13 @@ void ToneMappingPass::SimpleRender(
 
 float ToneMappingPass::GetExposure(const ToneMappingParameters& params)
 {
+    return ::exp2f(params.exposureBias) * GetOperatorExposure(params.toneOperator) / FIXED_ADAPTED_LUMINANCE;
+}
+
+float ToneMappingPass::GetOperatorExposure(ToneMapOperator toneOperator)
+{
     // The filmic curve needs less exposure than the default one for a similar overall brightness
-    return ::exp2f(params.exposureBias) * (params.filmicCurve ? 0.283f : 1.f) / FIXED_ADAPTED_LUMINANCE;
+    return toneOperator == ToneMapOperator::UnrealFilmic ? TONEMAP_UNREAL_FILMIC_EXPOSURE : 1.f;
 }
 
 nvrhi::BufferHandle ToneMappingPass::GetExposureBuffer()

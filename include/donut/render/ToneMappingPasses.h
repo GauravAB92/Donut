@@ -23,6 +23,9 @@
 #pragma once
 
 #include <nvrhi/nvrhi.h>
+#include <cmath>
+#include <donut/shaders/tonemap_curves.h>
+#include <array>
 #include <memory>
 #include <unordered_map>
 
@@ -36,6 +39,27 @@ namespace donut::engine
 
 namespace donut::render
 {
+    // The tone mapping operators. tonemap_curves.h says what each one is, and has the tone curve of each.
+    enum class ToneMapOperator : uint32_t
+    {
+        Reinhard = TONEMAP_REINHARD,
+        UnrealFilmic = TONEMAP_UNREAL_FILMIC,
+        AcesHill = TONEMAP_ACES_HILL,
+        AcesNarkowicz = TONEMAP_ACES_NARKOWICZ,
+        Uncharted2 = TONEMAP_UNCHARTED2,
+        Lottes = TONEMAP_LOTTES,
+        Uchimura = TONEMAP_UCHIMURA,
+        GT7 = TONEMAP_GT7,
+        AgX = TONEMAP_AGX,
+        KhronosNeutral = TONEMAP_KHRONOS_NEUTRAL,
+        Linear = TONEMAP_LINEAR,
+        Count = TONEMAP_COUNT
+    };
+
+    // An edited tone curve, as the table the shader reads in place of the operator's own curve: the value of the curve
+    // (what tonecurves::TmcCurve returns for the operator) at TONE_CURVE_TABLE_SIZE values of x, see tonemap_curves.h
+    typedef std::array<float, TONE_CURVE_TABLE_SIZE> ToneCurveTable;
+
     struct ToneMappingParameters
     {
         float histogramLowPercentile = 0.8f;
@@ -47,7 +71,10 @@ namespace donut::render
         float exposureBias = -0.5f;
         float whitePoint = 3.f;
         bool enableColorLUT = true;
-        bool filmicCurve = false;   // ACES-based curve in the style of Unreal Engine; whitePoint is not used
+        ToneMapOperator toneOperator = ToneMapOperator::Reinhard;   // whitePoint is Reinhard's alone
+        // An edited tone curve for toneOperator. Null: the operator's own curve. The table is not changed once it is
+        // set here: an edit is a new table.
+        std::shared_ptr<const ToneCurveTable> toneCurve;
     };
 
     class ToneMappingPass
@@ -68,6 +95,9 @@ namespace donut::render
 
         nvrhi::TextureHandle m_ColorLUT;
         float m_ColorLUTSize = 0.f;
+
+        nvrhi::BufferHandle m_ToneCurveBuffer;                          // the edited tone curve's table
+        std::shared_ptr<const ToneCurveTable> m_ToneCurveInBuffer;      // the table it holds
 
         nvrhi::BindingLayoutHandle m_HistogramBindingLayout;
         nvrhi::ComputePipelineHandle m_HistogramPso;
@@ -130,6 +160,8 @@ namespace donut::render
 
         // The factor applied to HDR colors ahead of the tone curve
         static float GetExposure(const ToneMappingParameters& params);
+        // The part of it that is the operator's: the Unreal Filmic curve is made for less exposure than the others
+        static float GetOperatorExposure(ToneMapOperator toneOperator);
         
         void AdvanceFrame(float frameTime);
 

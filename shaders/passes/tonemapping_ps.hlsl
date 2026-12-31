@@ -23,7 +23,6 @@
 #pragma pack_matrix(row_major)
 
 #include <donut/shaders/tonemapping_cb.h>
-#include <donut/shaders/filmic_tonemapping.hlsli>
 
 // With SOURCE_SAMPLES > 1, every sample of the multisampled source is tone mapped on its own and the results are averaged.
 // The source is SUPERSAMPLE_FACTOR times larger than the output in each direction.
@@ -51,6 +50,11 @@ Buffer<uint> t_Exposure : register(t1);
 Texture2D t_ColorLUT : register(t2);
 SamplerState s_ColorLUTSampler : register(s0);
 
+// An edited tone curve (ToneMappingParameters::toneCurve), read where toneCurveEdited is set
+Buffer<float> t_ToneCurve : register(t4);
+
+#include <donut/shaders/tonemap_operators.hlsli>
+
 cbuffer c_ToneMapping : register(b0)
 {
     ToneMappingConstants g_ToneMapping;
@@ -69,8 +73,29 @@ float PerceptualLuma(float3 linearColor)
     return dot(srgb, float3(0.299, 0.587, 0.114));
 }
 
+// The operators added to Donut's two (tonemap_operators.hlsli), and every operator with an edited curve
+float3 ConvertToLDRWithOperator(float3 color)
+{
+    const bool edited = g_ToneMapping.toneCurveEdited != 0;
+
+    if (g_ToneMapping.toneOperator != TONEMAP_REINHARD)
+        return ApplyToneOperator(g_ToneMapping.toneOperator, color * (g_ToneMapping.exposureScale / FIXED_ADAPTED_LUMINANCE), edited);
+
+    // Donut's own with an edited curve: the curve is of the luminance, and black need not stay black
+    float srcLuminance = Luminance(color);
+    float mappedLuminance = EditedToneCurve(g_ToneMapping.exposureScale * srcLuminance / FIXED_ADAPTED_LUMINANCE);
+    if (srcLuminance <= 0)
+        return mappedLuminance;
+    return color * (mappedLuminance / srcLuminance);
+}
+
 float3 ConvertToLDR(float3 color)
 {
+    // Donut's two operators with their own curves are below, as they always were: their pictures stay the same,
+    // bit for bit
+    if (g_ToneMapping.toneOperator > TONEMAP_UNREAL_FILMIC || g_ToneMapping.toneCurveEdited != 0)
+        return ConvertToLDRWithOperator(color);
+
     float srcLuminance = Luminance(color);
 
     if (srcLuminance <= 0)
@@ -82,7 +107,7 @@ float3 ConvertToLDR(float3 color)
     if (adaptedLuminance <= 0)
         adaptedLuminance = g_ToneMapping.minAdaptedLuminance;
 
-    if (g_ToneMapping.filmicCurve != 0)
+    if (g_ToneMapping.toneOperator == TONEMAP_UNREAL_FILMIC)
         return FilmicToneMap(color * (g_ToneMapping.exposureScale / adaptedLuminance));
 
     float scaledLuminance = g_ToneMapping.exposureScale * srcLuminance / adaptedLuminance;
