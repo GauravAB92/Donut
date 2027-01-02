@@ -87,6 +87,11 @@ public:
         nvrhi::ITexture* output,
         nvrhi::ITexture* input) override;
 
+    virtual void TagResourceExposure(
+        nvrhi::ICommandList* commandList,
+        const donut::engine::IView* view,
+        nvrhi::ITexture* exposure) override;
+
     virtual void TagResourcesDLSSFG(
         nvrhi::ICommandList* commandList,
         bool validViewportExtent = false,

@@ -1368,6 +1368,25 @@ void StreamlineIntegration::TagResourcesDLSSNIS(
     successCheck(slSetTag(m_viewport, inputs, _countof(inputs), cmdbuffer), "slSetTag_dlss_nis");
 }
 
+void StreamlineIntegration::TagResourceExposure(
+    nvrhi::ICommandList* commandList,
+    const donut::engine::IView* view,
+    nvrhi::ITexture* exposure)
+{
+    if (!m_slInitialized)
+    {
+        log::warning("Streamline not initialised.");
+        return;
+    }
+
+    sl::Extent extent{ 0, 0, 1, 1 };
+    void* cmdbuffer = GetNativeCommandList(commandList);
+    sl::Resource exposureResource{};
+    GetSLResource(commandList, exposureResource, exposure, view);
+    sl::ResourceTag exposureTag = sl::ResourceTag{ &exposureResource, sl::kBufferTypeExposure, sl::ResourceLifecycle::eValidUntilPresent, &extent };
+    successCheck(slSetTag(m_viewport, &exposureTag, 1, cmdbuffer), "slSetTag_exposure");
+}
+
 void StreamlineIntegration::TagResourcesDLSSFG(
     nvrhi::ICommandList* commandList,
     bool validViewportExtent,

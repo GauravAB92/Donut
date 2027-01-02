@@ -361,6 +361,12 @@ public:
         nvrhi::ITexture* output,
         nvrhi::ITexture* input) = 0;
 
+    // The renderer's exposure for DLSS, in the first channel of a 1x1 texture
+    virtual void TagResourceExposure(
+        nvrhi::ICommandList* commandList,
+        const donut::engine::IView* view,
+        nvrhi::ITexture* exposure) = 0;
+
     virtual void TagResourcesDLSSFG(
         nvrhi::ICommandList* commandList,
         bool validViewportExtent = false,
